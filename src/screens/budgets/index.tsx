@@ -197,7 +197,7 @@ export function BudgetsScreen() {
           <Text style={styles.sectionEyebrow}>CATEGORY LIMITS</Text>
 
           {state.categoryBudgets.map((cb) => {
-            const cat = getCategoryMeta(cb.categoryId);
+            const cat = getCategoryMeta(cb.categoryId, state.categories);
             const spent = monthSpendByCat.get(cb.categoryId) ?? 0;
             const ratio = cb.limitMinor > 0 ? Math.min(1, spent / cb.limitMinor) : 0;
             const isOver = cb.limitMinor > 0 && spent >= cb.limitMinor;
@@ -209,7 +209,12 @@ export function BudgetsScreen() {
                 <View style={styles.catBudgetTop}>
                   <View style={styles.catLeft}>
                     <View style={styles.catIconBox}>
-                      <CategoryIcon categoryId={cb.categoryId} size={16} color={colors.text} />
+                      <CategoryIcon
+                        categoryId={cb.categoryId}
+                        category={cat}
+                        size={16}
+                        color={colors.text}
+                      />
                     </View>
                     <View>
                       <Text style={styles.catTitle}>{cat.label}</Text>

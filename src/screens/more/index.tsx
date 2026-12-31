@@ -1,14 +1,16 @@
 import { router } from 'expo-router';
 import {
   Check,
+  ChevronRight,
   Download,
   Eye,
   EyeOff,
+  FolderCog,
   Plus,
   RefreshCw,
   Trash2,
 } from 'lucide-react-native';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -21,10 +23,15 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { WalletIcon } from '@/components/category-icon';
+import { CategoryManagerSheet } from '@/components/category-manager-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
+import { TrashBinSheet } from '@/components/trash-bin-sheet';
+import { WALLET_TEMPLATES } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import type { Wallet, WalletType } from '@/types/finance';
 import { CURRENCIES, formatMinorUnits, parseMajorToMinor } from '@/utils/money';
 
 export function MoreScreen() {
@@ -41,18 +48,36 @@ export function MoreScreen() {
 
   const [addingWallet, setAddingWallet] = useState(false);
   const [walletName, setWalletName] = useState('');
+  const [walletType, setWalletType] = useState<WalletType>('bank');
   const [walletBalance, setWalletBalance] = useState('');
+  const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
 
   const [addingLedger, setAddingLedger] = useState(false);
   const [person, setPerson] = useState('');
   const [ledgerAmount, setLedgerAmount] = useState('');
   const [ledgerDir, setLedgerDir] = useState<'lent' | 'borrowed'>('lent');
 
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [trashOpen, setTrashOpen] = useState(false);
+
+  const { assets, liabilities } = useMemo(() => {
+    const assetList: Wallet[] = [];
+    const liabList: Wallet[] = [];
+    for (const w of state.wallets) {
+      if (w.type === 'card' || w.type === 'loan') {
+        liabList.push(w);
+      } else {
+        assetList.push(w);
+      }
+    }
+    return { assets: assetList, liabilities: liabList };
+  }, [state.wallets]);
+
   const handleAddWallet = () => {
     if (!walletName.trim()) return;
     addWallet({
       name: walletName.trim(),
-      type: 'card',
+      type: walletType,
       balanceMinor: parseMajorToMinor(walletBalance || '0', state.currencyCode),
     });
     setWalletName('');
@@ -120,13 +145,13 @@ export function MoreScreen() {
       showsVerticalScrollIndicator={false}>
       <View>
         <Text style={styles.title}>More</Text>
-        <Text style={styles.subtitle}>Wallets, IOUs, and local backups</Text>
+        <Text style={styles.subtitle}>Accounts, IOUs, categories &amp; local backup</Text>
       </View>
 
-      {/* Wallets */}
+      {/* Accounts (Assets + Liabilities) */}
       <View style={styles.sectionBlock}>
         <View style={styles.sectionHeaderRow}>
-          <Text style={styles.eyebrow}>WALLETS</Text>
+          <Text style={styles.eyebrow}>ACCOUNTS</Text>
           <TactilePressable
             onPress={() => setAddingWallet((v) => !v)}
             hitSlop={8}
@@ -138,10 +163,29 @@ export function MoreScreen() {
 
         {addingWallet && (
           <View style={styles.card}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.typeStrip}>
+              {WALLET_TEMPLATES.map((tpl) => {
+                const active = walletType === tpl.type;
+                return (
+                  <TactilePressable
+                    key={tpl.type}
+                    onPress={() => setWalletType(tpl.type)}
+                    style={[styles.typePill, active && styles.typePillActive]}>
+                    <Text style={[styles.typePillText, active && styles.typePillTextActive]}>
+                      {tpl.label}
+                    </Text>
+                  </TactilePressable>
+                );
+              })}
+            </ScrollView>
+
             <TextInput
               value={walletName}
               onChangeText={setWalletName}
-              placeholder="Wallet name (e.g. Side Stash)"
+              placeholder="Account name (e.g. Khalti, Visa)"
               placeholderTextColor={colors.textSubtle}
               style={styles.input}
             />
@@ -162,9 +206,10 @@ export function MoreScreen() {
         )}
 
         <View style={styles.card}>
-          {state.wallets.map((w, idx) => (
-            <View
+          {assets.map((w, idx) => (
+            <TactilePressable
               key={w.id}
+              onPress={() => setSelectedWallet(w)}
               style={[styles.rowItem, idx > 0 && styles.rowDivider]}>
               <View style={styles.rowLeft}>
                 <View style={styles.iconBox}>
@@ -177,8 +222,37 @@ export function MoreScreen() {
                   hidden: state.hideAmounts,
                 })}
               </Text>
-            </View>
+            </TactilePressable>
           ))}
+
+          {liabilities.length > 0 && (
+            <>
+              <Text style={styles.subGroupLabel}>CARDS &amp; LOANS</Text>
+              {liabilities.map((w) => (
+                <TactilePressable
+                  key={w.id}
+                  onPress={() => setSelectedWallet(w)}
+                  style={[styles.rowItem, styles.rowDivider]}>
+                  <View style={styles.rowLeft}>
+                    <View style={styles.iconBox}>
+                      <WalletIcon type={w.type} size={16} color={colors.text} />
+                    </View>
+                    <View>
+                      <Text style={styles.rowTitle}>{w.name}</Text>
+                      {w.dueDay && (
+                        <Text style={styles.rowSub}>Due day {w.dueDay}</Text>
+                      )}
+                    </View>
+                  </View>
+                  <Text style={styles.rowAmount} selectable>
+                    {formatMinorUnits(w.balanceMinor, state.currencyCode, {
+                      hidden: state.hideAmounts,
+                    })}
+                  </Text>
+                </TactilePressable>
+              ))}
+            </>
+          )}
         </View>
       </View>
 
@@ -276,9 +350,9 @@ export function MoreScreen() {
         </View>
       </View>
 
-      {/* Settings & Backup */}
+      {/* Settings & Tools */}
       <View style={styles.sectionBlock}>
-        <Text style={styles.eyebrow}>SETTINGS</Text>
+        <Text style={styles.eyebrow}>SETTINGS &amp; DATA</Text>
         <View style={styles.card}>
           <View style={styles.rowItem}>
             <View style={styles.rowLeft}>
@@ -296,6 +370,26 @@ export function MoreScreen() {
               thumbColor={state.hideAmounts ? colors.invertedText : colors.text}
             />
           </View>
+
+          <TactilePressable
+            onPress={() => setCategoriesOpen(true)}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <FolderCog size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Categories &amp; Sub-categories</Text>
+            </View>
+            <ChevronRight size={17} color={colors.textMuted} />
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={() => setTrashOpen(true)}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <Trash2 size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Trash Bin (30d)</Text>
+            </View>
+            <Text style={styles.rowSub}>{state.trash.length}</Text>
+          </TactilePressable>
 
           <TactilePressable
             onPress={handleCycleCurrency}
@@ -327,6 +421,21 @@ export function MoreScreen() {
           </TactilePressable>
         </View>
       </View>
+
+      <CategoryManagerSheet
+        visible={categoriesOpen}
+        onClose={() => setCategoriesOpen(false)}
+      />
+
+      <TrashBinSheet
+        visible={trashOpen}
+        onClose={() => setTrashOpen(false)}
+      />
+
+      <AccountDetailSheet
+        wallet={selectedWallet}
+        onClose={() => setSelectedWallet(null)}
+      />
     </ScrollView>
   );
 }
@@ -361,6 +470,13 @@ const styles = StyleSheet.create({
     ...typography.micro,
     letterSpacing: 0.9,
   },
+  subGroupLabel: {
+    fontFamily: fontFamily.bold,
+    fontSize: 10,
+    letterSpacing: 0.8,
+    color: colors.textSubtle,
+    marginTop: spacing.xs,
+  },
   pillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -373,6 +489,31 @@ const styles = StyleSheet.create({
   pillBtnText: {
     fontFamily: fontFamily.bold,
     fontSize: 12,
+    color: colors.invertedText,
+  },
+  typeStrip: {
+    gap: spacing.xs,
+  },
+  typePill: {
+    minHeight: 34,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    justifyContent: 'center',
+  },
+  typePillActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  typePillText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  typePillTextActive: {
+    fontFamily: fontFamily.bold,
     color: colors.invertedText,
   },
   card: {

@@ -33,9 +33,22 @@ export function StatsScreen() {
     const catTotals = new Map<CategoryId, number>();
 
     for (const tx of filteredTx) {
+      if (tx.type === 'transfer') continue;
       if (tx.type === 'expense') {
         exp += tx.amountMinor;
-        catTotals.set(tx.categoryId, (catTotals.get(tx.categoryId) ?? 0) + tx.amountMinor);
+        if (tx.splits && tx.splits.length > 0) {
+          let splitSum = 0;
+          for (const sp of tx.splits) {
+            catTotals.set(sp.categoryId, (catTotals.get(sp.categoryId) ?? 0) + sp.amountMinor);
+            splitSum += sp.amountMinor;
+          }
+          const remainder = Math.max(0, tx.amountMinor - splitSum);
+          if (remainder > 0) {
+            catTotals.set(tx.categoryId, (catTotals.get(tx.categoryId) ?? 0) + remainder);
+          }
+        } else {
+          catTotals.set(tx.categoryId, (catTotals.get(tx.categoryId) ?? 0) + tx.amountMinor);
+        }
       } else {
         inc += tx.amountMinor;
       }
@@ -247,7 +260,7 @@ export function StatsScreen() {
 
             <View style={styles.catList}>
               {byCategory.map((item, idx) => {
-                const cat = getCategoryMeta(item.categoryId);
+                const cat = getCategoryMeta(item.categoryId, state.categories);
                 const pct =
                   totalExpense > 0 ? Math.round((item.amountMinor / totalExpense) * 100) : 0;
                 return (
@@ -258,7 +271,12 @@ export function StatsScreen() {
                         { backgroundColor: MONO_SHADES[idx % MONO_SHADES.length] },
                       ]}
                     />
-                    <CategoryIcon categoryId={item.categoryId} size={14} color={colors.textMuted} />
+                    <CategoryIcon
+                      categoryId={item.categoryId}
+                      category={cat}
+                      size={14}
+                      color={colors.textMuted}
+                    />
                     <Text style={styles.catName} numberOfLines={1}>
                       {cat.label}
                     </Text>
