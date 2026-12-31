@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { Trash2 } from 'lucide-react-native';
+import { Copy, Trash2 } from 'lucide-react-native';
 import React, { memo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -13,38 +13,53 @@ import { scheduleOnRN } from 'react-native-worklets';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { TactilePressable } from '@/components/tactile-pressable';
-import { getCategoryMeta } from '@/constants/categories';
+import { getCategoryMeta, REACTIONS } from '@/constants/categories';
 import { colors, fontFamily, radius, spacing } from '@/theme';
-import type { CurrencyCode, Transaction } from '@/types/finance';
+import type { CategoryMeta, CurrencyCode, Transaction } from '@/types/finance';
 import { formatMinorUnits } from '@/utils/money';
 
 interface TransactionRowProps {
   transaction: Transaction;
   currencyCode: CurrencyCode;
   walletName: string;
+  destWalletName?: string;
+  categories?: CategoryMeta[];
   hideAmounts: boolean;
   onEdit: (tx: Transaction) => void;
   onDelete: (id: string) => void;
+  onDuplicate: (id: string) => void;
 }
 
-const SWIPE_THRESHOLD = -84;
+const SWIPE_THRESHOLD = 84;
 
 function TransactionRowComponent({
   transaction,
   currencyCode,
   walletName,
+  destWalletName,
+  categories,
   hideAmounts,
   onEdit,
   onDelete,
+  onDuplicate,
 }: TransactionRowProps) {
   const translateX = useSharedValue(0);
-  const cat = getCategoryMeta(transaction.categoryId);
+  const cat = getCategoryMeta(transaction.categoryId, categories);
+  const isTransfer = transaction.type === 'transfer';
+  const isIncome = transaction.type === 'income';
 
   const triggerDelete = () => {
     if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     }
     onDelete(transaction.id);
+  };
+
+  const triggerDuplicate = () => {
+    if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+    onDuplicate(transaction.id);
   };
 
   const pan = Gesture.Pan()
@@ -54,13 +69,16 @@ function TransactionRowComponent({
       if (e.translationX < 0) {
         translateX.set(Math.max(e.translationX, -120));
       } else {
-        translateX.set(0);
+        translateX.set(Math.min(e.translationX, 120));
       }
     })
     .onEnd((e) => {
-      if (e.translationX < SWIPE_THRESHOLD || e.velocityX < -650) {
+      if (e.translationX < -SWIPE_THRESHOLD || e.velocityX < -650) {
         translateX.set(withTiming(-120, { duration: 150 }));
         scheduleOnRN(triggerDelete);
+      } else if (e.translationX > SWIPE_THRESHOLD || e.velocityX > 650) {
+        translateX.set(withSpring(0, { duration: 280, dampingRatio: 0.78 }));
+        scheduleOnRN(triggerDuplicate);
       } else {
         translateX.set(withSpring(0, { duration: 300, dampingRatio: 0.9 }));
       }
@@ -70,15 +88,43 @@ function TransactionRowComponent({
     transform: [{ translateX: translateX.get() }],
   }));
 
-  const isIncome = transaction.type === 'income';
-  const amountFormatted = formatMinorUnits(
-    isIncome ? transaction.amountMinor : -transaction.amountMinor,
-    currencyCode,
-    { showSign: true, hidden: hideAmounts }
-  );
+  const amountFormatted = isTransfer
+    ? formatMinorUnits(transaction.amountMinor, currencyCode, { hidden: hideAmounts })
+    : formatMinorUnits(
+        isIncome ? transaction.amountMinor : -transaction.amountMinor,
+        currencyCode,
+        { showSign: true, hidden: hideAmounts }
+      );
+
+  const titleText = isTransfer
+    ? `${walletName} → ${destWalletName ?? 'Wallet'}`
+    : cat.label;
+
+  const reactionEmoji = transaction.reaction
+    ? REACTIONS.find((r) => r.id === transaction.reaction)?.emoji
+    : undefined;
+
+  const subtitleParts: string[] = [];
+  if (transaction.note) {
+    subtitleParts.push(transaction.note);
+  } else if (!isTransfer) {
+    subtitleParts.push(walletName);
+  }
+  if (transaction.tags && transaction.tags.length > 0) {
+    subtitleParts.push(`#${transaction.tags[0]}`);
+  } else if (transaction.splits && transaction.splits.length > 0) {
+    subtitleParts.push(`Split ×${transaction.splits.length}`);
+  } else if (transaction.isPending) {
+    subtitleParts.push('Pending');
+  }
 
   return (
     <View style={styles.wrapper}>
+      <View style={styles.duplicateBackdrop}>
+        <Copy size={17} color={colors.invertedText} strokeWidth={2.2} />
+        <Text style={styles.duplicateLabel}>Duplicate</Text>
+      </View>
+
       <View style={styles.deleteBackdrop}>
         <Trash2 size={18} color={colors.danger} strokeWidth={2.2} />
         <Text style={styles.deleteLabel}>Delete</Text>
@@ -92,23 +138,38 @@ function TransactionRowComponent({
             scaleTo={0.99}
             style={styles.row}>
             <View style={styles.iconBox}>
-              <CategoryIcon categoryId={transaction.categoryId} size={18} color={colors.text} />
+              <CategoryIcon
+                categoryId={transaction.categoryId}
+                category={cat}
+                size={18}
+                color={colors.text}
+                isTransfer={isTransfer}
+              />
             </View>
 
             <View style={styles.middle}>
               <Text style={styles.title} numberOfLines={1}>
-                {cat.label}
+                {titleText}
               </Text>
-              <Text style={styles.subtitle} numberOfLines={1}>
-                {transaction.note ? `${transaction.note} • ${walletName}` : walletName}
-              </Text>
+              {subtitleParts.length > 0 && (
+                <Text style={styles.subtitle} numberOfLines={1}>
+                  {subtitleParts.join(' • ')}
+                </Text>
+              )}
             </View>
 
-            <Text
-              selectable
-              style={[styles.amount, isIncome && styles.amountIncome]}>
-              {amountFormatted}
-            </Text>
+            <View style={styles.rightCol}>
+              <Text
+                selectable
+                style={[
+                  styles.amount,
+                  isIncome && styles.amountIncome,
+                  isTransfer && styles.amountTransfer,
+                ]}>
+                {amountFormatted}
+              </Text>
+              {reactionEmoji && <Text style={styles.reaction}>{reactionEmoji}</Text>}
+            </View>
           </TactilePressable>
         </Animated.View>
       </GestureDetector>
@@ -124,6 +185,21 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderRadius: radius.md,
     borderCurve: 'continuous',
+  },
+  duplicateBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: colors.invertedBg,
+    borderRadius: radius.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    paddingLeft: spacing.lg,
+    gap: 6,
+  },
+  duplicateLabel: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
+    color: colors.invertedText,
   },
   deleteBackdrop: {
     ...StyleSheet.absoluteFill,
@@ -177,6 +253,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: colors.textMuted,
   },
+  rightCol: {
+    alignItems: 'flex-end',
+    gap: 2,
+  },
   amount: {
     fontFamily: fontFamily.bold,
     fontSize: 15,
@@ -185,5 +265,11 @@ const styles = StyleSheet.create({
   },
   amountIncome: {
     color: colors.positive,
+  },
+  amountTransfer: {
+    color: colors.textSecondary,
+  },
+  reaction: {
+    fontSize: 12,
   },
 });

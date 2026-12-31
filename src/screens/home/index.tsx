@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Bell, BellOff, Eye, EyeOff, RotateCcw, Zap } from 'lucide-react-native';
-import React, { useMemo } from 'react';
+import { Bell, BellOff, Eye, EyeOff, RotateCcw, Search, Zap } from 'lucide-react-native';
+import React, { useMemo, useState } from 'react';
 import {
   ScrollView,
   SectionList,
@@ -11,13 +11,15 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { CategoryIcon, WalletIcon } from '@/components/category-icon';
 import { useQuickAdd } from '@/components/quick-add-sheet';
+import { SearchSheet } from '@/components/search-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TransactionRow } from '@/components/transaction-row';
 import { useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing, typography } from '@/theme';
-import type { QuickFavorite, Transaction } from '@/types/finance';
+import type { QuickFavorite, Transaction, Wallet } from '@/types/finance';
 import { formatMinorUnits } from '@/utils/money';
 
 function getGreeting(): string {
@@ -55,10 +57,14 @@ export function HomeScreen() {
     toggleHideAmounts,
     toggleReminders,
     addTransaction,
+    duplicateTransaction,
     deleteTransaction,
     undoDeleteTransaction,
   } = useAppStore();
   const { openQuickAdd } = useQuickAdd();
+
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
 
   const walletNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -98,11 +104,12 @@ export function HomeScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
     addTransaction({
-      type: 'expense',
+      type: fav.type ?? 'expense',
       amountMinor: fav.amountMinor,
       categoryId: fav.categoryId,
       walletId: fav.walletId ?? defaultWallet,
-      note: 'Quick tap',
+      tags: fav.tags,
+      note: fav.note ?? 'Quick tap',
     });
   };
 
@@ -123,6 +130,14 @@ export function HomeScreen() {
         </View>
 
         <View style={styles.topActions}>
+          <TactilePressable
+            onPress={() => setSearchOpen(true)}
+            hitSlop={8}
+            accessibilityLabel="Search transactions"
+            style={styles.iconBtn}>
+            <Search size={18} color={colors.text} strokeWidth={2} />
+          </TactilePressable>
+
           <TactilePressable
             onPress={toggleHideAmounts}
             hitSlop={8}
@@ -169,7 +184,11 @@ export function HomeScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.walletPillsRow}>
           {state.wallets.map((wallet) => (
-            <View key={wallet.id} style={styles.walletChip}>
+            <TactilePressable
+              key={wallet.id}
+              haptic="selection"
+              onPress={() => setSelectedWallet(wallet)}
+              style={styles.walletChip}>
               <WalletIcon type={wallet.type} size={13} color={colors.textMuted} />
               <Text style={styles.walletChipName}>{wallet.name}</Text>
               <Text style={styles.walletChipAmount} selectable>
@@ -178,7 +197,7 @@ export function HomeScreen() {
                   omitDecimalsIfZero: true,
                 })}
               </Text>
-            </View>
+            </TactilePressable>
           ))}
         </ScrollView>
       </View>
@@ -234,44 +253,53 @@ export function HomeScreen() {
             <Zap size={14} color={colors.text} strokeWidth={2.4} />
             <Text style={styles.sectionHeading}>QUICK TAP</Text>
           </View>
-          <Text style={styles.sectionHint}>One-tap log</Text>
+          <Text style={styles.sectionHint}>Tap to log • Hold to edit</Text>
         </View>
 
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.favoritesStrip}>
-          {state.favorites.map((fav) => (
-            <TactilePressable
-              key={fav.id}
-              haptic="medium"
-              onPress={() => handleQuickFavorite(fav)}
-              onLongPress={() =>
-                openQuickAdd({
-                  type: 'expense',
-                  categoryId: fav.categoryId,
-                  amountMinor: fav.amountMinor,
-                  note: fav.label,
-                })
-              }
-              style={styles.favChip}>
-              <CategoryIcon categoryId={fav.categoryId} size={15} color={colors.text} />
-              <Text style={styles.favLabel}>{fav.label}</Text>
-              <Text style={styles.favAmount}>
-                {formatMinorUnits(fav.amountMinor, state.currencyCode, {
-                  hidden: state.hideAmounts,
-                  omitDecimalsIfZero: true,
-                })}
-              </Text>
-            </TactilePressable>
-          ))}
+          {state.favorites.map((fav) => {
+            const cat = state.categories.find((c) => c.id === fav.categoryId);
+            return (
+              <TactilePressable
+                key={fav.id}
+                haptic="medium"
+                onPress={() => handleQuickFavorite(fav)}
+                onLongPress={() =>
+                  openQuickAdd({
+                    type: fav.type ?? 'expense',
+                    categoryId: fav.categoryId,
+                    amountMinor: fav.amountMinor,
+                    note: fav.label,
+                    tags: fav.tags,
+                  })
+                }
+                style={styles.favChip}>
+                <CategoryIcon
+                  categoryId={fav.categoryId}
+                  category={cat}
+                  size={15}
+                  color={colors.text}
+                />
+                <Text style={styles.favLabel}>{fav.label}</Text>
+                <Text style={styles.favAmount}>
+                  {formatMinorUnits(fav.amountMinor, state.currencyCode, {
+                    hidden: state.hideAmounts,
+                    omitDecimalsIfZero: true,
+                  })}
+                </Text>
+              </TactilePressable>
+            );
+          })}
         </ScrollView>
       </View>
 
       <View style={styles.feedHeader}>
         <Text style={styles.sectionHeading}>RECENT MOVES</Text>
         {state.transactions.length > 0 && (
-          <Text style={styles.sectionHint}>Swipe left to delete • Tap to edit</Text>
+          <Text style={styles.sectionHint}>→ Duplicate • ← Delete</Text>
         )}
       </View>
     </View>
@@ -314,9 +342,14 @@ export function HomeScreen() {
               transaction={item}
               currencyCode={state.currencyCode}
               walletName={walletNameMap[item.walletId] ?? 'Wallet'}
+              destWalletName={
+                item.destinationWalletId ? walletNameMap[item.destinationWalletId] : undefined
+              }
+              categories={state.categories}
               hideAmounts={state.hideAmounts}
               onEdit={(tx) => openQuickAdd({ editingTransaction: tx })}
               onDelete={deleteTransaction}
+              onDuplicate={duplicateTransaction}
             />
           </View>
         )}
@@ -327,7 +360,7 @@ export function HomeScreen() {
 
       {lastDeletedTransaction && (
         <View style={styles.undoToast}>
-          <Text style={styles.undoText}>Entry removed</Text>
+          <Text style={styles.undoText}>Moved to Trash (30d)</Text>
           <TactilePressable
             onPress={undoDeleteTransaction}
             haptic="selection"
@@ -337,6 +370,17 @@ export function HomeScreen() {
           </TactilePressable>
         </View>
       )}
+
+      <SearchSheet
+        visible={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        onEdit={(tx) => openQuickAdd({ editingTransaction: tx })}
+      />
+
+      <AccountDetailSheet
+        wallet={selectedWallet}
+        onClose={() => setSelectedWallet(null)}
+      />
     </View>
   );
 }
@@ -382,7 +426,7 @@ const styles = StyleSheet.create({
   },
   topActions: {
     flexDirection: 'row',
-    gap: spacing.sm,
+    gap: spacing.xs,
   },
   iconBtn: {
     width: 44,
@@ -441,7 +485,7 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.pill,
     paddingHorizontal: spacing.md,
-    paddingVertical: 6,
+    minHeight: 36,
   },
   walletChipName: {
     fontFamily: fontFamily.medium,
