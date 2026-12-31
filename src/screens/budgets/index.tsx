@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { AlertTriangle, Check, Edit3, Plus } from 'lucide-react-native';
+import { AlertTriangle, Check, Edit3, Plus, Sparkles } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -16,8 +16,21 @@ import { TactilePressable } from '@/components/tactile-pressable';
 import { getCategoryMeta } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing, typography } from '@/theme';
-import type { CategoryId } from '@/types/finance';
+import type { BudgetPeriod, CategoryId } from '@/types/finance';
 import { formatMinorUnits, minorToInputString, parseMajorToMinor } from '@/utils/money';
+
+function isWithinBudgetPeriod(isoDate: string, period: BudgetPeriod): boolean {
+  const d = new Date(isoDate);
+  const now = new Date();
+  if (period === 'annual') {
+    return d.getFullYear() === now.getFullYear();
+  }
+  if (period === 'weekly') {
+    const startOfWeek = new Date(now.getFullYear(), now.getMonth(), now.getDate() - now.getDay());
+    return d.getTime() >= startOfWeek.getTime();
+  }
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+}
 
 export function BudgetsScreen() {
   const insets = useSafeAreaInsets();
@@ -37,22 +50,35 @@ export function BudgetsScreen() {
 
   const [editingCatId, setEditingCatId] = useState<CategoryId | null>(null);
   const [catInput, setCatInput] = useState('');
+  const [catPeriod, setCatPeriod] = useState<BudgetPeriod>('monthly');
 
   const [addingGoal, setAddingGoal] = useState(false);
   const [goalTitle, setGoalTitle] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
+  const [goalDate, setGoalDate] = useState('');
+  const [milestoneBanner, setMilestoneBanner] = useState<string | null>(null);
 
-  const monthSpendByCat = useMemo(() => {
-    const now = new Date();
-    const map = new Map<CategoryId, number>();
-    for (const tx of state.transactions) {
-      if (tx.type !== 'expense') continue;
-      const d = new Date(tx.createdAt);
-      if (d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth()) {
-        map.set(tx.categoryId, (map.get(tx.categoryId) ?? 0) + tx.amountMinor);
+  const spendByCatAndPeriod = useMemo(() => {
+    const getSpend = (categoryId: CategoryId, period: BudgetPeriod): number => {
+      let sum = 0;
+      for (const tx of state.transactions) {
+        if (tx.type !== 'expense') continue;
+        if (!isWithinBudgetPeriod(tx.createdAt, period)) continue;
+        if (tx.splits && tx.splits.length > 0) {
+          let splitSum = 0;
+          for (const sp of tx.splits) {
+            if (sp.categoryId === categoryId) sum += sp.amountMinor;
+            splitSum += sp.amountMinor;
+          }
+          const remainder = Math.max(0, tx.amountMinor - splitSum);
+          if (tx.categoryId === categoryId) sum += remainder;
+        } else if (tx.categoryId === categoryId) {
+          sum += tx.amountMinor;
+        }
       }
-    }
-    return map;
+      return sum;
+    };
+    return getSpend;
   }, [state.transactions]);
 
   const monthlyRatio =
@@ -73,7 +99,13 @@ export function BudgetsScreen() {
   const handleSaveCategory = (categoryId: CategoryId) => {
     const minor = parseMajorToMinor(catInput, state.currencyCode);
     if (minor > 0) {
-      setCategoryBudget(categoryId, minor);
+      const existing = state.categoryBudgets.find((b) => b.categoryId === categoryId);
+      setCategoryBudget({
+        categoryId,
+        limitMinor: minor,
+        period: catPeriod,
+        rolloverEnabled: existing?.rolloverEnabled ?? false,
+      });
     }
     setEditingCatId(null);
   };
@@ -85,10 +117,17 @@ export function BudgetsScreen() {
       title: goalTitle.trim(),
       targetMinor,
       savedMinor: 0,
+      targetDate: goalDate.trim() || undefined,
     });
     setGoalTitle('');
     setGoalTarget('');
+    setGoalDate('');
     setAddingGoal(false);
+  };
+
+  const showMilestone = (message: string) => {
+    setMilestoneBanner(message);
+    setTimeout(() => setMilestoneBanner(null), 2600);
   };
 
   return (
@@ -107,22 +146,48 @@ export function BudgetsScreen() {
           <Text style={styles.subtitle}>Guardrails without the guilt trip</Text>
         </View>
 
+        {milestoneBanner && (
+          <View style={styles.milestoneCard}>
+            <Sparkles size={16} color={colors.invertedText} strokeWidth={2.2} />
+            <Text style={styles.milestoneText}>{milestoneBanner}</Text>
+          </View>
+        )}
+
         {/* Monthly Limit Card */}
         <View style={styles.card}>
           <View style={styles.cardHeader}>
             <Text style={styles.cardEyebrow}>MONTHLY LIMIT</Text>
-            <TactilePressable
-              onPress={() => {
-                setMonthlyInput(
-                  minorToInputString(state.monthlyBudgetMinor, state.currencyCode)
-                );
-                setEditingMonthly((v) => !v);
-              }}
-              hitSlop={10}
-              style={styles.editPill}>
-              <Edit3 size={13} color={colors.text} strokeWidth={2} />
-              <Text style={styles.editPillText}>{editingMonthly ? 'Cancel' : 'Edit'}</Text>
-            </TactilePressable>
+            <View style={styles.headerPills}>
+              <TactilePressable
+                onPress={() =>
+                  setMonthlyBudget(state.monthlyBudgetMinor, !state.monthlyRolloverEnabled)
+                }
+                style={[
+                  styles.rolloverPill,
+                  state.monthlyRolloverEnabled && styles.rolloverPillActive,
+                ]}>
+                <Text
+                  style={[
+                    styles.rolloverText,
+                    state.monthlyRolloverEnabled && styles.rolloverTextActive,
+                  ]}>
+                  Rollover {state.monthlyRolloverEnabled ? 'On' : 'Off'}
+                </Text>
+              </TactilePressable>
+
+              <TactilePressable
+                onPress={() => {
+                  setMonthlyInput(
+                    minorToInputString(state.monthlyBudgetMinor, state.currencyCode)
+                  );
+                  setEditingMonthly((v) => !v);
+                }}
+                hitSlop={10}
+                style={styles.editPill}>
+                <Edit3 size={13} color={colors.text} strokeWidth={2} />
+                <Text style={styles.editPillText}>{editingMonthly ? 'Cancel' : 'Edit'}</Text>
+              </TactilePressable>
+            </View>
           </View>
 
           {editingMonthly ? (
@@ -162,6 +227,7 @@ export function BudgetsScreen() {
               style={[
                 styles.fill,
                 { width: `${Math.round(monthlyRatio * 100)}%` },
+                { backgroundColor: colors.positive },
                 isMonthlyNear && { backgroundColor: colors.warning },
                 isMonthlyOver && { backgroundColor: colors.danger },
               ]}
@@ -198,7 +264,8 @@ export function BudgetsScreen() {
 
           {state.categoryBudgets.map((cb) => {
             const cat = getCategoryMeta(cb.categoryId, state.categories);
-            const spent = monthSpendByCat.get(cb.categoryId) ?? 0;
+            const period = cb.period ?? 'monthly';
+            const spent = spendByCatAndPeriod(cb.categoryId, period);
             const ratio = cb.limitMinor > 0 ? Math.min(1, spent / cb.limitMinor) : 0;
             const isOver = cb.limitMinor > 0 && spent >= cb.limitMinor;
             const isNear = cb.limitMinor > 0 && ratio >= 0.8 && !isOver;
@@ -217,7 +284,9 @@ export function BudgetsScreen() {
                       />
                     </View>
                     <View>
-                      <Text style={styles.catTitle}>{cat.label}</Text>
+                      <Text style={styles.catTitle}>
+                        {cat.label} • {period}
+                      </Text>
                       <Text style={styles.catSub}>
                         {formatMinorUnits(spent, state.currencyCode, {
                           hidden: state.hideAmounts,
@@ -255,6 +324,7 @@ export function BudgetsScreen() {
                           setEditingCatId(null);
                         } else {
                           setCatInput(minorToInputString(cb.limitMinor, state.currencyCode));
+                          setCatPeriod(cb.period ?? 'monthly');
                           setEditingCatId(cb.categoryId);
                         }
                       }}
@@ -266,26 +336,48 @@ export function BudgetsScreen() {
                 </View>
 
                 {isEditing ? (
-                  <View style={styles.inlineEditRow}>
-                    <TextInput
-                      value={catInput}
-                      onChangeText={(t) => setCatInput(t.replace(/[^0-9.]/g, ''))}
-                      keyboardType="decimal-pad"
-                      style={styles.inlineInput}
-                      autoFocus
-                    />
-                    <TactilePressable
-                      onPress={() => handleSaveCategory(cb.categoryId)}
-                      style={styles.saveIconBtn}>
-                      <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
-                    </TactilePressable>
+                  <View style={styles.editCatWrap}>
+                    <View style={styles.periodRow}>
+                      {(['weekly', 'monthly', 'annual'] as const).map((p) => {
+                        const active = catPeriod === p;
+                        return (
+                          <TactilePressable
+                            key={p}
+                            onPress={() => setCatPeriod(p)}
+                            style={[styles.periodChip, active && styles.periodChipActive]}>
+                            <Text
+                              style={[
+                                styles.periodText,
+                                active && styles.periodTextActive,
+                              ]}>
+                              {p}
+                            </Text>
+                          </TactilePressable>
+                        );
+                      })}
+                    </View>
+
+                    <View style={styles.inlineEditRow}>
+                      <TextInput
+                        value={catInput}
+                        onChangeText={(t) => setCatInput(t.replace(/[^0-9.]/g, ''))}
+                        keyboardType="decimal-pad"
+                        style={styles.inlineInput}
+                        autoFocus
+                      />
+                      <TactilePressable
+                        onPress={() => handleSaveCategory(cb.categoryId)}
+                        style={styles.saveIconBtn}>
+                        <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
+                      </TactilePressable>
+                    </View>
                   </View>
                 ) : (
                   <View style={styles.track}>
                     <View
                       style={[
                         styles.fill,
-                        { width: `${Math.round(ratio * 100)}%` },
+                        { width: `${Math.round(ratio * 100)}%`, backgroundColor: colors.positive },
                         isNear && { backgroundColor: colors.warning },
                         isOver && { backgroundColor: colors.danger },
                       ]}
@@ -319,6 +411,13 @@ export function BudgetsScreen() {
                 placeholderTextColor={colors.textSubtle}
                 style={styles.goalInput}
               />
+              <TextInput
+                value={goalDate}
+                onChangeText={setGoalDate}
+                placeholder="Target date (optional, e.g. Dec 2027)"
+                placeholderTextColor={colors.textSubtle}
+                style={styles.goalInput}
+              />
               <View style={styles.inlineEditRow}>
                 <TextInput
                   value={goalTarget}
@@ -345,7 +444,7 @@ export function BudgetsScreen() {
             return (
               <View key={goal.id} style={styles.catBudgetCard}>
                 <View style={styles.catBudgetTop}>
-                  <View>
+                  <View style={styles.flex}>
                     <Text style={styles.catTitle}>{goal.title}</Text>
                     <Text style={styles.catSub}>
                       {formatMinorUnits(goal.savedMinor, state.currencyCode, {
@@ -356,16 +455,23 @@ export function BudgetsScreen() {
                         hidden: state.hideAmounts,
                         omitDecimalsIfZero: true,
                       })}
+                      {goal.targetDate ? ` • ${goal.targetDate}` : ''}
                     </Text>
                   </View>
 
                   <TactilePressable
                     haptic="medium"
                     onPress={() => {
+                      const nextSaved = goal.savedMinor + stepMinor;
                       if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        Haptics.notificationAsync(
+                          Haptics.NotificationFeedbackType.Success
+                        ).catch(() => {});
                       }
                       contributeSavingsGoal(goal.id, stepMinor);
+                      if (goal.savedMinor < goal.targetMinor && nextSaved >= goal.targetMinor) {
+                        showMilestone(`Goal unlocked: ${goal.title}!`);
+                      }
                     }}
                     style={styles.stashBtn}>
                     <Plus size={13} color={colors.invertedText} strokeWidth={2.5} />
@@ -390,6 +496,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: colors.black,
   },
+  flex: {
+    flex: 1,
+  },
   content: {
     paddingHorizontal: spacing.lg,
     gap: spacing.lg,
@@ -399,6 +508,20 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     ...typography.caption,
+  },
+  milestoneCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.invertedBg,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+  },
+  milestoneText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
+    color: colors.invertedText,
   },
   card: {
     backgroundColor: colors.card,
@@ -417,6 +540,31 @@ const styles = StyleSheet.create({
   cardEyebrow: {
     ...typography.micro,
     letterSpacing: 0.9,
+  },
+  headerPills: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  rolloverPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  rolloverPillActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  rolloverText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  rolloverTextActive: {
+    color: colors.invertedText,
   },
   editPill: {
     flexDirection: 'row',
@@ -550,6 +698,36 @@ const styles = StyleSheet.create({
     height: 36,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  editCatWrap: {
+    gap: spacing.xs,
+  },
+  periodRow: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  periodChip: {
+    flex: 1,
+    minHeight: 32,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  periodChipActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  periodText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.textMuted,
+    textTransform: 'capitalize',
+  },
+  periodTextActive: {
+    color: colors.invertedText,
   },
   inlineEditRow: {
     flexDirection: 'row',
