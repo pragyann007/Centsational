@@ -198,3 +198,20 @@ export function evaluateCalculatorExpression(
     hasOperator,
   };
 }
+
+/**
+ * Computes integer-safe split remainder: totalMinor - sum(allocatedMinor).
+ * Guards against NaN or non-integer values.
+ */
+export function computeSplitRemainderMinor(
+  totalMinor: number,
+  allocatedAmountsMinor: number[]
+): number {
+  const safeTotal = Number.isFinite(totalMinor) ? Math.trunc(totalMinor) : 0;
+  const allocated = allocatedAmountsMinor.reduce((sum, amt) => {
+    const safeAmt = Number.isFinite(amt) ? Math.max(0, Math.trunc(amt)) : 0;
+    return sum + safeAmt;
+  }, 0);
+  return safeTotal - allocated;
+}
+

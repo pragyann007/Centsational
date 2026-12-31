@@ -1,5 +1,5 @@
 import { Search, X } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -33,7 +33,23 @@ export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
   const [walletFilter, setWalletFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<CategoryId | 'all'>('all');
   const [dateFilter, setDateFilter] = useState<'all' | '7d' | '30d'>('all');
+  const [cutoffMs, setCutoffMs] = useState<number>(0);
   const [minAmountStr, setMinAmountStr] = useState('');
+
+  const selectDateFilter = useCallback(
+    (next: 'all' | '7d' | '30d') => {
+      const resolved = dateFilter === next ? 'all' : next;
+      setDateFilter(resolved);
+      if (resolved === '7d') {
+        setCutoffMs(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      } else if (resolved === '30d') {
+        setCutoffMs(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      } else {
+        setCutoffMs(0);
+      }
+    },
+    [dateFilter]
+  );
 
   const walletNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -46,13 +62,6 @@ export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const minMinor = minAmountStr ? parseMajorToMinor(minAmountStr, state.currencyCode) : 0;
-    const now = Date.now();
-    const cutoffMs =
-      dateFilter === '7d'
-        ? now - 7 * 24 * 60 * 60 * 1000
-        : dateFilter === '30d'
-        ? now - 30 * 24 * 60 * 60 * 1000
-        : 0;
 
     return state.transactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
@@ -79,7 +88,7 @@ export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
     });
   }, [
     categoryFilter,
-    dateFilter,
+    cutoffMs,
     minAmountStr,
     query,
     state.categories,
@@ -156,7 +165,7 @@ export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
               return (
                 <TactilePressable
                   key={d}
-                  onPress={() => setDateFilter(active ? 'all' : d)}
+                  onPress={() => selectDateFilter(d)}
                   style={[styles.chip, active && styles.chipActive]}>
                   <Text style={[styles.chipText, active && styles.chipTextActive]}>
                     {d === '7d' ? 'Last 7d' : 'Last 30d'}

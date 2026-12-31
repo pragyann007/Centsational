@@ -50,12 +50,14 @@ export function OnboardingScreen() {
     bank: true,
     ewallet: false,
     card: false,
+    loan: false,
   });
   const [walletInputs, setWalletInputs] = useState<Record<WalletType, string>>({
     cash: '2500',
     bank: '15000',
     ewallet: '',
     card: '',
+    loan: '',
   });
 
   // Step 4: first spend

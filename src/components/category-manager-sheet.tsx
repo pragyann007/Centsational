@@ -1,13 +1,13 @@
 import { ArrowDown, ArrowUp, GitMerge, Plus, X } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { Modal } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
@@ -131,8 +131,9 @@ export function CategoryManagerSheet({ visible, onClose }: CategoryManagerSheetP
                       styles.swatch,
                       { backgroundColor: sw },
                       active && styles.swatchActive,
-                    ]}
-                  />
+                    ]}>
+                    <View />
+                  </TactilePressable>
                 );
               })}
             </View>

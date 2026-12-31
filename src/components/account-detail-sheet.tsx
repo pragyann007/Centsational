@@ -1,5 +1,5 @@
 import { X } from 'lucide-react-native';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Modal, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -15,30 +15,23 @@ interface AccountDetailSheetProps {
   onClose: () => void;
 }
 
-export function AccountDetailSheet({ wallet, onClose }: AccountDetailSheetProps) {
+function AccountDetailForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }) {
   const insets = useSafeAreaInsets();
   const { state, updateWallet } = useAppStore();
 
-  const [name, setName] = useState('');
-  const [balanceStr, setBalanceStr] = useState('');
-  const [limitStr, setLimitStr] = useState('');
-  const [statementDay, setStatementDay] = useState('');
-  const [dueDay, setDueDay] = useState('');
-
-  useEffect(() => {
-    if (!wallet) return;
-    setName(wallet.name);
-    setBalanceStr(minorToInputString(wallet.balanceMinor, state.currencyCode));
-    setLimitStr(
-      wallet.creditLimitMinor
-        ? minorToInputString(wallet.creditLimitMinor, state.currencyCode)
-        : ''
-    );
-    setStatementDay(wallet.statementDay ? String(wallet.statementDay) : '');
-    setDueDay(wallet.dueDay ? String(wallet.dueDay) : '');
-  }, [wallet, state.currencyCode]);
-
-  if (!wallet) return null;
+  const [name, setName] = useState(wallet.name);
+  const [balanceStr, setBalanceStr] = useState(
+    minorToInputString(wallet.balanceMinor, state.currencyCode)
+  );
+  const [limitStr, setLimitStr] = useState(
+    wallet.creditLimitMinor
+      ? minorToInputString(wallet.creditLimitMinor, state.currencyCode)
+      : ''
+  );
+  const [statementDay, setStatementDay] = useState(
+    wallet.statementDay ? String(wallet.statementDay) : ''
+  );
+  const [dueDay, setDueDay] = useState(wallet.dueDay ? String(wallet.dueDay) : '');
 
   const isLiability = wallet.type === 'card' || wallet.type === 'loan';
 
@@ -60,120 +53,126 @@ export function AccountDetailSheet({ wallet, onClose }: AccountDetailSheetProps)
   };
 
   return (
+    <View
+      style={[
+        styles.root,
+        {
+          paddingTop: process.env.EXPO_OS === 'ios' ? spacing.lg : insets.top + spacing.md,
+          paddingBottom: insets.bottom + spacing.lg,
+        },
+      ]}>
+      <View style={styles.header}>
+        <View style={styles.titleRow}>
+          <View style={styles.iconBox}>
+            <WalletIcon type={wallet.type} size={18} color={colors.text} />
+          </View>
+          <View>
+            <Text style={styles.title}>{wallet.name}</Text>
+            <Text style={styles.subtitle}>
+              {wallet.type.toUpperCase()} • {isLiability ? 'LIABILITY' : 'ASSET'}
+            </Text>
+          </View>
+        </View>
+
+        <TactilePressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+          <X size={20} color={colors.text} />
+        </TactilePressable>
+      </View>
+
+      <View style={styles.balanceCard}>
+        <Text style={styles.eyebrow}>
+          {wallet.type === 'loan' ? 'OUTSTANDING BALANCE' : 'CURRENT BALANCE'}
+        </Text>
+        <Text style={styles.balanceText} selectable>
+          {formatMinorUnits(wallet.balanceMinor, state.currencyCode, {
+            hidden: state.hideAmounts,
+          })}
+        </Text>
+      </View>
+
+      <View style={styles.form}>
+        <View style={styles.field}>
+          <Text style={styles.label}>Account Name</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            style={styles.input}
+            placeholderTextColor={colors.textSubtle}
+          />
+        </View>
+
+        <View style={styles.field}>
+          <Text style={styles.label}>Balance ({state.currencyCode})</Text>
+          <TextInput
+            value={balanceStr}
+            onChangeText={(t) => setBalanceStr(t.replace(/[^0-9.]/g, ''))}
+            keyboardType="decimal-pad"
+            style={styles.input}
+            placeholder="0"
+            placeholderTextColor={colors.textSubtle}
+          />
+        </View>
+
+        {wallet.type === 'card' && (
+          <>
+            <View style={styles.field}>
+              <Text style={styles.label}>Credit Limit (optional)</Text>
+              <TextInput
+                value={limitStr}
+                onChangeText={(t) => setLimitStr(t.replace(/[^0-9.]/g, ''))}
+                keyboardType="decimal-pad"
+                style={styles.input}
+                placeholder="e.g. 100000"
+                placeholderTextColor={colors.textSubtle}
+              />
+            </View>
+
+            <View style={styles.rowFields}>
+              <View style={[styles.field, styles.flex]}>
+                <Text style={styles.label}>Statement Day</Text>
+                <TextInput
+                  value={statementDay}
+                  onChangeText={(t) => setStatementDay(t.replace(/[^0-9]/g, ''))}
+                  keyboardType="number-pad"
+                  style={styles.input}
+                  placeholder="1 - 31"
+                  placeholderTextColor={colors.textSubtle}
+                  maxLength={2}
+                />
+              </View>
+
+              <View style={[styles.field, styles.flex]}>
+                <Text style={styles.label}>Due Day</Text>
+                <TextInput
+                  value={dueDay}
+                  onChangeText={(t) => setDueDay(t.replace(/[^0-9]/g, ''))}
+                  keyboardType="number-pad"
+                  style={styles.input}
+                  placeholder="1 - 31"
+                  placeholderTextColor={colors.textSubtle}
+                  maxLength={2}
+                />
+              </View>
+            </View>
+          </>
+        )}
+      </View>
+
+      <TactilePressable onPress={handleSave} style={styles.saveBtn}>
+        <Text style={styles.saveBtnText}>Save Account</Text>
+      </TactilePressable>
+    </View>
+  );
+}
+
+export function AccountDetailSheet({ wallet, onClose }: AccountDetailSheetProps) {
+  return (
     <Modal
       visible={Boolean(wallet)}
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={onClose}>
-      <View
-        style={[
-          styles.root,
-          {
-            paddingTop: process.env.EXPO_OS === 'ios' ? spacing.lg : insets.top + spacing.md,
-            paddingBottom: insets.bottom + spacing.lg,
-          },
-        ]}>
-        <View style={styles.header}>
-          <View style={styles.titleRow}>
-            <View style={styles.iconBox}>
-              <WalletIcon type={wallet.type} size={18} color={colors.text} />
-            </View>
-            <View>
-              <Text style={styles.title}>{wallet.name}</Text>
-              <Text style={styles.subtitle}>
-                {wallet.type.toUpperCase()} • {isLiability ? 'LIABILITY' : 'ASSET'}
-              </Text>
-            </View>
-          </View>
-
-          <TactilePressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
-            <X size={20} color={colors.text} />
-          </TactilePressable>
-        </View>
-
-        <View style={styles.balanceCard}>
-          <Text style={styles.eyebrow}>
-            {wallet.type === 'loan' ? 'OUTSTANDING BALANCE' : 'CURRENT BALANCE'}
-          </Text>
-          <Text style={styles.balanceText} selectable>
-            {formatMinorUnits(wallet.balanceMinor, state.currencyCode, {
-              hidden: state.hideAmounts,
-            })}
-          </Text>
-        </View>
-
-        <View style={styles.form}>
-          <View style={styles.field}>
-            <Text style={styles.label}>Account Name</Text>
-            <TextInput
-              value={name}
-              onChangeText={setName}
-              style={styles.input}
-              placeholderTextColor={colors.textSubtle}
-            />
-          </View>
-
-          <View style={styles.field}>
-            <Text style={styles.label}>Balance ({state.currencyCode})</Text>
-            <TextInput
-              value={balanceStr}
-              onChangeText={(t) => setBalanceStr(t.replace(/[^0-9.]/g, ''))}
-              keyboardType="decimal-pad"
-              style={styles.input}
-              placeholder="0"
-              placeholderTextColor={colors.textSubtle}
-            />
-          </View>
-
-          {wallet.type === 'card' && (
-            <>
-              <View style={styles.field}>
-                <Text style={styles.label}>Credit Limit (optional)</Text>
-                <TextInput
-                  value={limitStr}
-                  onChangeText={(t) => setLimitStr(t.replace(/[^0-9.]/g, ''))}
-                  keyboardType="decimal-pad"
-                  style={styles.input}
-                  placeholder="e.g. 100000"
-                  placeholderTextColor={colors.textSubtle}
-                />
-              </View>
-
-              <View style={styles.rowFields}>
-                <View style={[styles.field, styles.flex]}>
-                  <Text style={styles.label}>Statement Day</Text>
-                  <TextInput
-                    value={statementDay}
-                    onChangeText={(t) => setStatementDay(t.replace(/[^0-9]/g, ''))}
-                    keyboardType="number-pad"
-                    style={styles.input}
-                    placeholder="1 - 31"
-                    placeholderTextColor={colors.textSubtle}
-                    maxLength={2}
-                  />
-                </View>
-
-                <View style={[styles.field, styles.flex]}>
-                  <Text style={styles.label}>Due Day</Text>
-                  <TextInput
-                    value={dueDay}
-                    onChangeText={(t) => setDueDay(t.replace(/[^0-9]/g, ''))}
-                    keyboardType="number-pad"
-                    style={styles.input}
-                    placeholder="1 - 31"
-                    placeholderTextColor={colors.textSubtle}
-                    maxLength={2}
-                  />
-                </View>
-              </View>
-            </>
-          )}
-        </View>
-
-        <TactilePressable onPress={handleSave} style={styles.saveBtn}>
-          <Text style={styles.saveBtnText}>Save Account</Text>
-        </TactilePressable>
-      </View>
+      {wallet ? <AccountDetailForm key={wallet.id} wallet={wallet} onClose={onClose} /> : null}
     </Modal>
   );
 }
