@@ -57,6 +57,7 @@ export interface QuickAddPreset {
   amountMinor?: number;
   note?: string;
   tags?: string[];
+  createdAt?: string;
 }
 
 interface QuickAddContextValue {
@@ -98,6 +99,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const [receiptUri, setReceiptUri] = useState<string | undefined>(undefined);
   const [reaction, setReaction] = useState<ReactionId | undefined>(undefined);
   const [dateOffsetDays, setDateOffsetDays] = useState<0 | 1 | 2>(0);
+  const [presetCreatedAt, setPresetCreatedAt] = useState<string | undefined>(undefined);
   const [isPending, setIsPending] = useState(false);
   const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
@@ -126,6 +128,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
         setReaction(tx.reaction);
         setIsPending(Boolean(tx.isPending));
         setDateOffsetDays(0);
+        setPresetCreatedAt(undefined);
       } else {
         setEditingTx(undefined);
         setTxType(preset?.type ?? 'expense');
@@ -144,6 +147,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
         setReaction(undefined);
         setIsPending(false);
         setDateOffsetDays(0);
+        setPresetCreatedAt(preset?.createdAt);
       }
       setVisible(true);
     },
@@ -244,6 +248,8 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 
     const targetDate = editingTx
       ? new Date(editingTx.createdAt)
+      : presetCreatedAt && dateOffsetDays === 0
+      ? new Date(presetCreatedAt)
       : new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000);
 
     if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {

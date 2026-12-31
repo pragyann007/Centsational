@@ -27,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { WalletIcon } from '@/components/category-icon';
 import { CategoryManagerSheet } from '@/components/category-manager-sheet';
+import { ExportSheet } from '@/components/export-sheet';
 import { RecurringSheet } from '@/components/recurring-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TrashBinSheet } from '@/components/trash-bin-sheet';
@@ -66,6 +67,7 @@ export function MoreScreen() {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const { assets, liabilities } = useMemo(() => {
     const assetList: Wallet[] = [];
@@ -481,10 +483,20 @@ export function MoreScreen() {
           </TactilePressable>
 
           <TactilePressable
-            onPress={handleExport}
+            onPress={() => setExportOpen(true)}
             style={[styles.rowItem, styles.rowDivider]}>
             <View style={styles.rowLeft}>
               <Download size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Export CSV / Excel / PDF</Text>
+            </View>
+            <ChevronRight size={17} color={colors.textMuted} />
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={handleExport}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <Download size={18} color={colors.textMuted} strokeWidth={2} />
               <Text style={styles.rowTitle}>Export JSON Backup</Text>
             </View>
             <Text style={styles.rowSub}>Offline</Text>
@@ -519,6 +531,11 @@ export function MoreScreen() {
       <AccountDetailSheet
         wallet={selectedWallet}
         onClose={() => setSelectedWallet(null)}
+      />
+
+      <ExportSheet
+        visible={exportOpen}
+        onClose={() => setExportOpen(false)}
       />
     </ScrollView>
   );
