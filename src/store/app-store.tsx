@@ -10,6 +10,8 @@ import type {
   LendBorrowEntry,
   PersistedAppState,
   QuickFavorite,
+  RecurringCadence,
+  RecurringRule,
   SavingsGoal,
   Transaction,
   TrashedTransaction,
@@ -17,8 +19,15 @@ import type {
 } from '@/types/finance';
 
 const STORAGE_KEY = 'centsational_state_v1';
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function toLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 const INITIAL_STATE: PersistedAppState = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
@@ -29,17 +38,23 @@ const INITIAL_STATE: PersistedAppState = {
   categories: STARTER_CATEGORIES,
   trash: [],
   monthlyBudgetMinor: 3000000,
+  monthlyRolloverEnabled: false,
   categoryBudgets: [
-    { categoryId: 'coffee', limitMinor: 300000 },
-    { categoryId: 'lunch', limitMinor: 800000 },
-    { categoryId: 'bus', limitMinor: 250000 },
-    { categoryId: 'fun', limitMinor: 500000 },
+    { categoryId: 'coffee', limitMinor: 300000, period: 'monthly', rolloverEnabled: false },
+    { categoryId: 'lunch', limitMinor: 800000, period: 'monthly', rolloverEnabled: false },
+    { categoryId: 'bus', limitMinor: 250000, period: 'monthly', rolloverEnabled: false },
+    { categoryId: 'fun', limitMinor: 500000, period: 'monthly', rolloverEnabled: false },
   ],
   savingsGoals: [
     { id: 'goal-1', title: 'Emergency Stash', targetMinor: 5000000, savedMinor: 1250000 },
     { id: 'goal-2', title: 'Weekend Escape', targetMinor: 1500000, savedMinor: 450000 },
   ],
   lendBorrow: [],
+  recurringRules: [],
+  habits: {
+    noSpendDates: [],
+    forgivenDates: [],
+  },
   favorites: DEFAULT_FAVORITES,
   hideAmounts: false,
   remindersEnabled: true,
@@ -54,13 +69,51 @@ function pruneExpiredTrash(trash: TrashedTransaction[]): TrashedTransaction[] {
   return trash.filter((item) => new Date(item.deletedAt).getTime() >= cutoff);
 }
 
+function advanceDateByCadence(isoDate: string, cadence: RecurringCadence): string {
+  const parts = isoDate.split('-').map((n) => parseInt(n, 10));
+  const d =
+    parts.length === 3 && parts.every((n) => Number.isFinite(n))
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date();
+
+  if (cadence === 'weekly') {
+    d.setDate(d.getDate() + 7);
+  } else if (cadence === 'monthly') {
+    d.setMonth(d.getMonth() + 1);
+  } else {
+    d.setFullYear(d.getFullYear() + 1);
+  }
+  return toLocalDateKey(d);
+}
+
 function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppState {
-  const mergedCategories =
-    Array.isArray(raw.categories) && raw.categories.length > 0
-      ? raw.categories
-      : STARTER_CATEGORIES;
+  // Merge existing custom categories with the expanded Phase 3 starter catalog
+  const existingCats = Array.isArray(raw.categories) ? raw.categories : [];
+  const customCats = existingCats.filter(
+    (c) => !c.isStarter && !STARTER_CATEGORIES.some((s) => s.id === c.id)
+  );
+  const mergedCategories: CategoryMeta[] = [
+    ...STARTER_CATEGORIES,
+    ...customCats.map((c, idx) => ({
+      ...c,
+      group: c.group || 'Custom',
+      sortOrder: STARTER_CATEGORIES.length + idx,
+    })),
+  ];
 
   const safeTrash = Array.isArray(raw.trash) ? pruneExpiredTrash(raw.trash) : [];
+
+  const safeLendBorrow: LendBorrowEntry[] = Array.isArray(raw.lendBorrow)
+    ? raw.lendBorrow.map((entry) => ({
+        ...entry,
+        amountMinor: Number.isFinite(entry.amountMinor) ? Math.max(0, Math.trunc(entry.amountMinor)) : 0,
+        paidMinor: Number.isFinite(entry.paidMinor)
+          ? Math.max(0, Math.trunc(entry.paidMinor))
+          : entry.settled
+          ? Math.max(0, Math.trunc(entry.amountMinor))
+          : 0,
+      }))
+    : [];
 
   return {
     ...INITIAL_STATE,
@@ -80,11 +133,23 @@ function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppSta
       : INITIAL_STATE.transactions,
     categories: mergedCategories,
     trash: safeTrash,
+    monthlyRolloverEnabled: Boolean(raw.monthlyRolloverEnabled),
     categoryBudgets: Array.isArray(raw.categoryBudgets)
-      ? raw.categoryBudgets
+      ? raw.categoryBudgets.map((b) => ({
+          ...b,
+          period: b.period ?? 'monthly',
+          rolloverEnabled: Boolean(b.rolloverEnabled),
+        }))
       : INITIAL_STATE.categoryBudgets,
     savingsGoals: Array.isArray(raw.savingsGoals) ? raw.savingsGoals : INITIAL_STATE.savingsGoals,
-    lendBorrow: Array.isArray(raw.lendBorrow) ? raw.lendBorrow : INITIAL_STATE.lendBorrow,
+    lendBorrow: safeLendBorrow,
+    recurringRules: Array.isArray(raw.recurringRules) ? raw.recurringRules : [],
+    habits: raw.habits
+      ? {
+          noSpendDates: Array.isArray(raw.habits.noSpendDates) ? raw.habits.noSpendDates : [],
+          forgivenDates: Array.isArray(raw.habits.forgivenDates) ? raw.habits.forgivenDates : [],
+        }
+      : INITIAL_STATE.habits,
     favorites:
       Array.isArray(raw.favorites) && raw.favorites.length > 0
         ? raw.favorites
@@ -137,20 +202,23 @@ type Action =
   | { type: 'MERGE_CATEGORIES'; payload: { sourceId: CategoryId; targetId: CategoryId } }
   | { type: 'ADD_FAVORITE'; payload: Omit<QuickFavorite, 'id'> }
   | { type: 'REMOVE_FAVORITE'; payload: string }
-  | { type: 'SET_MONTHLY_BUDGET'; payload: number }
+  | { type: 'SET_MONTHLY_BUDGET'; payload: { limitMinor: number; rolloverEnabled?: boolean } }
   | { type: 'SET_CATEGORY_BUDGET'; payload: CategoryBudget }
   | { type: 'ADD_SAVINGS_GOAL'; payload: Omit<SavingsGoal, 'id'> }
   | { type: 'CONTRIBUTE_SAVINGS_GOAL'; payload: { id: string; amountMinor: number } }
-  | { type: 'ADD_LEND_BORROW'; payload: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled'> }
+  | {
+      type: 'ADD_LEND_BORROW';
+      payload: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled' | 'paidMinor'>;
+    }
+  | { type: 'RECORD_DEBT_REPAYMENT'; payload: { id: string; amountMinor: number } }
   | { type: 'TOGGLE_LEND_BORROW_SETTLED'; payload: string }
+  | { type: 'ADD_RECURRING_RULE'; payload: Omit<RecurringRule, 'id'> }
+  | { type: 'MARK_RECURRING_PAID'; payload: string }
+  | { type: 'DELETE_RECURRING_RULE'; payload: string }
+  | { type: 'TOGGLE_NO_SPEND_DAY'; payload: string }
+  | { type: 'FORGIVE_STREAK_DAY'; payload: string }
   | { type: 'RESET_ALL_DATA' };
 
-/**
- * Double-entry balance application:
- * - income: credits walletId (+amount)
- * - expense: debits walletId (-amount)
- * - transfer: debits walletId (-amount) and credits destinationWalletId (+amount)
- */
 function applyTransactionToWallets(
   wallets: Wallet[],
   tx: Pick<Transaction, 'walletId' | 'destinationWalletId' | 'type' | 'amountMinor'>,
@@ -484,7 +552,14 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
     case 'SET_MONTHLY_BUDGET':
       return {
         ...state,
-        persisted: { ...persisted, monthlyBudgetMinor: Math.max(0, Math.trunc(action.payload)) },
+        persisted: {
+          ...persisted,
+          monthlyBudgetMinor: Math.max(0, Math.trunc(action.payload.limitMinor)),
+          monthlyRolloverEnabled:
+            action.payload.rolloverEnabled !== undefined
+              ? action.payload.rolloverEnabled
+              : persisted.monthlyRolloverEnabled,
+        },
       };
 
     case 'SET_CATEGORY_BUDGET': {
@@ -529,6 +604,8 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
     case 'ADD_LEND_BORROW': {
       const entry: LendBorrowEntry = {
         ...action.payload,
+        amountMinor: Math.max(0, Math.trunc(action.payload.amountMinor)),
+        paidMinor: 0,
         id: generateId('lb'),
         settled: false,
         createdAt: new Date().toISOString(),
@@ -542,16 +619,126 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       };
     }
 
+    case 'RECORD_DEBT_REPAYMENT': {
+      const safeAdd = Math.max(0, Math.trunc(action.payload.amountMinor));
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          lendBorrow: persisted.lendBorrow.map((item) => {
+            if (item.id !== action.payload.id) return item;
+            const nextPaid = Math.min(item.amountMinor, item.paidMinor + safeAdd);
+            return {
+              ...item,
+              paidMinor: nextPaid,
+              settled: nextPaid >= item.amountMinor,
+            };
+          }),
+        },
+      };
+    }
+
     case 'TOGGLE_LEND_BORROW_SETTLED':
       return {
         ...state,
         persisted: {
           ...persisted,
-          lendBorrow: persisted.lendBorrow.map((item) =>
-            item.id === action.payload ? { ...item, settled: !item.settled } : item
-          ),
+          lendBorrow: persisted.lendBorrow.map((item) => {
+            if (item.id !== action.payload) return item;
+            const nextSettled = !item.settled;
+            return {
+              ...item,
+              settled: nextSettled,
+              paidMinor: nextSettled ? item.amountMinor : 0,
+            };
+          }),
         },
       };
+
+    case 'ADD_RECURRING_RULE': {
+      const rule: RecurringRule = {
+        ...action.payload,
+        amountMinor: Math.max(0, Math.trunc(action.payload.amountMinor)),
+        id: generateId('rec'),
+      };
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          recurringRules: [rule, ...persisted.recurringRules],
+        },
+      };
+    }
+
+    case 'MARK_RECURRING_PAID': {
+      const rule = persisted.recurringRules.find((r) => r.id === action.payload);
+      if (!rule) return state;
+
+      const tx: Transaction = {
+        id: generateId('tx'),
+        type: rule.type,
+        amountMinor: rule.amountMinor,
+        categoryId: rule.categoryId,
+        walletId: rule.walletId,
+        note: rule.title,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextRules = persisted.recurringRules.map((r) =>
+        r.id === rule.id
+          ? { ...r, nextDueDate: advanceDateByCadence(r.nextDueDate, r.cadence) }
+          : r
+      );
+
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          transactions: sortTransactionsDesc([tx, ...persisted.transactions]),
+          wallets: applyTransactionToWallets(persisted.wallets, tx, 1),
+          recurringRules: nextRules,
+        },
+      };
+    }
+
+    case 'DELETE_RECURRING_RULE':
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          recurringRules: persisted.recurringRules.filter((r) => r.id !== action.payload),
+        },
+      };
+
+    case 'TOGGLE_NO_SPEND_DAY': {
+      const dateKey = action.payload;
+      const exists = persisted.habits.noSpendDates.includes(dateKey);
+      const nextDates = exists
+        ? persisted.habits.noSpendDates.filter((d) => d !== dateKey)
+        : [...persisted.habits.noSpendDates, dateKey];
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          habits: { ...persisted.habits, noSpendDates: nextDates },
+        },
+      };
+    }
+
+    case 'FORGIVE_STREAK_DAY': {
+      const dateKey = action.payload;
+      if (persisted.habits.forgivenDates.includes(dateKey)) return state;
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          habits: {
+            ...persisted.habits,
+            forgivenDates: [...persisted.habits.forgivenDates, dateKey],
+          },
+        },
+      };
+    }
 
     case 'RESET_ALL_DATA':
       return {
@@ -571,6 +758,8 @@ interface AppStoreContextValue {
   todaySpentMinor: number;
   monthSpentMinor: number;
   monthIncomeMinor: number;
+  streakCount: number;
+  missedYesterdayKey: string | null;
   completeOnboarding: (payload: {
     currencyCode: CurrencyCode;
     wallets: Wallet[];
@@ -596,12 +785,20 @@ interface AppStoreContextValue {
   mergeCategories: (sourceId: CategoryId, targetId: CategoryId) => void;
   addFavorite: (fav: Omit<QuickFavorite, 'id'>) => void;
   removeFavorite: (id: string) => void;
-  setMonthlyBudget: (limitMinor: number) => void;
-  setCategoryBudget: (categoryId: CategoryId, limitMinor: number) => void;
+  setMonthlyBudget: (limitMinor: number, rolloverEnabled?: boolean) => void;
+  setCategoryBudget: (budget: CategoryBudget) => void;
   addSavingsGoal: (goal: Omit<SavingsGoal, 'id'>) => void;
   contributeSavingsGoal: (id: string, amountMinor: number) => void;
-  addLendBorrow: (entry: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled'>) => void;
+  addLendBorrow: (
+    entry: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled' | 'paidMinor'>
+  ) => void;
+  recordDebtRepayment: (id: string, amountMinor: number) => void;
   toggleLendBorrowSettled: (id: string) => void;
+  addRecurringRule: (rule: Omit<RecurringRule, 'id'>) => void;
+  markRecurringPaid: (id: string) => void;
+  deleteRecurringRule: (id: string) => void;
+  toggleNoSpendDay: (dateKey?: string) => void;
+  forgiveStreakDay: (dateKey: string) => void;
   resetAllData: () => void;
 }
 
@@ -621,7 +818,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [internal.persisted]);
 
-  // Auto-dismiss Undo toast after 5 seconds
   useEffect(() => {
     if (!internal.lastDeletedTransaction) return;
     const timer = setTimeout(() => {
@@ -635,7 +831,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   const totalBalanceMinor = useMemo(
     () =>
       persisted.wallets.reduce((sum, w) => {
-        // Liabilities/loans reduce net stash if stored as positive debt or negative balance
         if (w.type === 'loan' && w.balanceMinor > 0) {
           return sum - w.balanceMinor;
         }
@@ -644,7 +839,6 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [persisted.wallets]
   );
 
-  // Transfers never inflate Expense or Income totals
   const { todaySpentMinor, monthSpentMinor, monthIncomeMinor } = useMemo(() => {
     const now = new Date();
     const todayY = now.getFullYear();
@@ -675,6 +869,43 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       monthIncomeMinor: monthInc,
     };
   }, [persisted.transactions]);
+
+  // Streaks with Forgiveness: counts consecutive active days (logged tx, no-spend day, or forgiven day)
+  const { streakCount, missedYesterdayKey } = useMemo(() => {
+    const activeDates = new Set<string>();
+    for (const tx of persisted.transactions) {
+      activeDates.add(toLocalDateKey(new Date(tx.createdAt)));
+    }
+    for (const d of persisted.habits.noSpendDates) activeDates.add(d);
+    for (const d of persisted.habits.forgivenDates) activeDates.add(d);
+
+    const today = new Date();
+    const todayKey = toLocalDateKey(today);
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    const yesterdayKey = toLocalDateKey(yesterday);
+
+    let count = 0;
+    let cursor = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+
+    // If today isn't logged yet, start counting from yesterday so the streak stays alive
+    if (!activeDates.has(todayKey)) {
+      cursor = yesterday;
+    }
+
+    while (activeDates.has(toLocalDateKey(cursor))) {
+      count += 1;
+      cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() - 1);
+    }
+
+    const twoDaysAgo = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 2);
+    const hadPriorStreak = activeDates.has(toLocalDateKey(twoDaysAgo));
+    const canForgiveYesterday = !activeDates.has(yesterdayKey) && hadPriorStreak;
+
+    return {
+      streakCount: count,
+      missedYesterdayKey: canForgiveYesterday ? yesterdayKey : null,
+    };
+  }, [persisted.habits.forgivenDates, persisted.habits.noSpendDates, persisted.transactions]);
 
   const completeOnboarding = useCallback(
     (payload: {
@@ -777,13 +1008,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const setMonthlyBudget = useCallback(
-    (limitMinor: number) => dispatch({ type: 'SET_MONTHLY_BUDGET', payload: limitMinor }),
+    (limitMinor: number, rolloverEnabled?: boolean) =>
+      dispatch({ type: 'SET_MONTHLY_BUDGET', payload: { limitMinor, rolloverEnabled } }),
     []
   );
 
   const setCategoryBudget = useCallback(
-    (categoryId: CategoryId, limitMinor: number) =>
-      dispatch({ type: 'SET_CATEGORY_BUDGET', payload: { categoryId, limitMinor } }),
+    (budget: CategoryBudget) => dispatch({ type: 'SET_CATEGORY_BUDGET', payload: budget }),
     []
   );
 
@@ -799,13 +1030,45 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
   );
 
   const addLendBorrow = useCallback(
-    (entry: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled'>) =>
+    (entry: Omit<LendBorrowEntry, 'id' | 'createdAt' | 'settled' | 'paidMinor'>) =>
       dispatch({ type: 'ADD_LEND_BORROW', payload: entry }),
+    []
+  );
+
+  const recordDebtRepayment = useCallback(
+    (id: string, amountMinor: number) =>
+      dispatch({ type: 'RECORD_DEBT_REPAYMENT', payload: { id, amountMinor } }),
     []
   );
 
   const toggleLendBorrowSettled = useCallback(
     (id: string) => dispatch({ type: 'TOGGLE_LEND_BORROW_SETTLED', payload: id }),
+    []
+  );
+
+  const addRecurringRule = useCallback(
+    (rule: Omit<RecurringRule, 'id'>) => dispatch({ type: 'ADD_RECURRING_RULE', payload: rule }),
+    []
+  );
+
+  const markRecurringPaid = useCallback(
+    (id: string) => dispatch({ type: 'MARK_RECURRING_PAID', payload: id }),
+    []
+  );
+
+  const deleteRecurringRule = useCallback(
+    (id: string) => dispatch({ type: 'DELETE_RECURRING_RULE', payload: id }),
+    []
+  );
+
+  const toggleNoSpendDay = useCallback(
+    (dateKey?: string) =>
+      dispatch({ type: 'TOGGLE_NO_SPEND_DAY', payload: dateKey ?? toLocalDateKey() }),
+    []
+  );
+
+  const forgiveStreakDay = useCallback(
+    (dateKey: string) => dispatch({ type: 'FORGIVE_STREAK_DAY', payload: dateKey }),
     []
   );
 
@@ -819,6 +1082,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       todaySpentMinor,
       monthSpentMinor,
       monthIncomeMinor,
+      streakCount,
+      missedYesterdayKey,
       completeOnboarding,
       setCurrency,
       toggleHideAmounts,
@@ -845,7 +1110,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       addSavingsGoal,
       contributeSavingsGoal,
       addLendBorrow,
+      recordDebtRepayment,
       toggleLendBorrowSettled,
+      addRecurringRule,
+      markRecurringPaid,
+      deleteRecurringRule,
+      toggleNoSpendDay,
+      forgiveStreakDay,
       resetAllData,
     }),
     [
@@ -855,6 +1126,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       todaySpentMinor,
       monthSpentMinor,
       monthIncomeMinor,
+      streakCount,
+      missedYesterdayKey,
       completeOnboarding,
       setCurrency,
       toggleHideAmounts,
@@ -881,7 +1154,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       addSavingsGoal,
       contributeSavingsGoal,
       addLendBorrow,
+      recordDebtRepayment,
       toggleLendBorrowSettled,
+      addRecurringRule,
+      markRecurringPaid,
+      deleteRecurringRule,
+      toggleNoSpendDay,
+      forgiveStreakDay,
       resetAllData,
     ]
   );
