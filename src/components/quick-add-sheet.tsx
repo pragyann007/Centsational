@@ -1,5 +1,20 @@
 import * as Haptics from 'expo-haptics';
-import { X } from 'lucide-react-native';
+import { Image } from 'expo-image';
+import * as ImagePicker from 'expo-image-picker';
+import {
+  ArrowRight,
+  Bookmark,
+  Calendar,
+  Camera,
+  Copy,
+  Hash,
+  MessageSquare,
+  Plus,
+  Smile,
+  Split,
+  Trash2,
+  X,
+} from 'lucide-react-native';
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import {
   Modal,
@@ -9,20 +24,29 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { Numpad } from '@/components/numpad';
 import { TactilePressable } from '@/components/tactile-pressable';
-import { CATEGORIES } from '@/constants/categories';
+import { REACTIONS } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing } from '@/theme';
-import type { CategoryId, Transaction, TransactionType } from '@/types/finance';
+import type {
+  CategoryId,
+  ReactionId,
+  Transaction,
+  TransactionSplit,
+  TransactionType,
+} from '@/types/finance';
 import {
+  computeSplitRemainderMinor,
   evaluateCalculatorExpression,
   formatMinorUnits,
   getCurrencyMeta,
   minorToInputString,
+  parseMajorToMinor,
 } from '@/utils/money';
 
 export interface QuickAddPreset {
@@ -31,6 +55,7 @@ export interface QuickAddPreset {
   categoryId?: CategoryId;
   amountMinor?: number;
   note?: string;
+  tags?: string[];
 }
 
 interface QuickAddContextValue {
@@ -46,44 +71,81 @@ export function useQuickAdd() {
   return ctx;
 }
 
+type DisclosurePanel = 'split' | 'tags' | 'note' | 'date' | 'mood' | null;
+
 export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
-  const { state, addTransaction, updateTransaction } = useAppStore();
+  const {
+    state,
+    addTransaction,
+    updateTransaction,
+    duplicateTransaction,
+    addFavorite,
+  } = useAppStore();
 
   const [visible, setVisible] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | undefined>(undefined);
   const [txType, setTxType] = useState<TransactionType>('expense');
   const [categoryId, setCategoryId] = useState<CategoryId>('coffee');
   const [walletId, setWalletId] = useState<string>('');
+  const [destWalletId, setDestWalletId] = useState<string>('');
   const [expression, setExpression] = useState<string>('');
   const [note, setNote] = useState<string>('');
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagDraft, setTagDraft] = useState<string>('');
+  const [splits, setSplits] = useState<TransactionSplit[]>([]);
+  const [receiptUri, setReceiptUri] = useState<string | undefined>(undefined);
+  const [reaction, setReaction] = useState<ReactionId | undefined>(undefined);
+  const [dateOffsetDays, setDateOffsetDays] = useState<0 | 1 | 2>(0);
+  const [isPending, setIsPending] = useState(false);
+  const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
+  const [savedToast, setSavedToast] = useState<string | null>(null);
 
   const openQuickAdd = useCallback(
     (preset?: QuickAddPreset) => {
       const defaultWallet = state.wallets[0]?.id ?? '';
+      const secondWallet = state.wallets[1]?.id ?? defaultWallet;
+
+      setOpenPanel(null);
+      setTagDraft('');
+
       if (preset?.editingTransaction) {
         const tx = preset.editingTransaction;
         setEditingTx(tx);
         setTxType(tx.type);
         setCategoryId(tx.categoryId);
         setWalletId(tx.walletId || defaultWallet);
+        setDestWalletId(tx.destinationWalletId || secondWallet);
         setExpression(minorToInputString(tx.amountMinor, state.currencyCode));
         setNote(tx.note);
+        setTags(tx.tags ?? []);
+        setSplits(tx.splits ?? []);
+        setReceiptUri(tx.receiptUri);
+        setReaction(tx.reaction);
+        setIsPending(Boolean(tx.isPending));
+        setDateOffsetDays(0);
       } else {
         setEditingTx(undefined);
         setTxType(preset?.type ?? 'expense');
-        setCategoryId(preset?.categoryId ?? 'coffee');
+        setCategoryId(preset?.categoryId ?? state.categories[0]?.id ?? 'coffee');
         setWalletId(defaultWallet);
+        setDestWalletId(secondWallet);
         setExpression(
           preset?.amountMinor
             ? minorToInputString(preset.amountMinor, state.currencyCode)
             : ''
         );
         setNote(preset?.note ?? '');
+        setTags(preset?.tags ?? []);
+        setSplits([]);
+        setReceiptUri(undefined);
+        setReaction(undefined);
+        setIsPending(false);
+        setDateOffsetDays(0);
       }
       setVisible(true);
     },
-    [state.currencyCode, state.wallets]
+    [state.categories, state.currencyCode, state.wallets]
   );
 
   const closeQuickAdd = useCallback(() => {
@@ -98,37 +160,139 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const currencyMeta = getCurrencyMeta(state.currencyCode);
 
   const availableCategories = useMemo(
-    () => CATEGORIES.filter((c) => c.type === 'both' || c.type === txType),
-    [txType]
+    () => state.categories.filter((c) => c.type === 'both' || c.type === txType),
+    [state.categories, txType]
   );
 
+  const splitRemainderMinor = useMemo(
+    () =>
+      computeSplitRemainderMinor(
+        evalResult.totalMinor,
+        splits.map((s) => s.amountMinor)
+      ),
+    [evalResult.totalMinor, splits]
+  );
+
+  const canSave = useMemo(() => {
+    if (!evalResult.isValid || evalResult.totalMinor <= 0) return false;
+    if (txType === 'transfer') {
+      return Boolean(walletId && destWalletId && walletId !== destWalletId);
+    }
+    if (splits.length > 0 && splitRemainderMinor < 0) {
+      return false;
+    }
+    return true;
+  }, [destWalletId, evalResult.isValid, evalResult.totalMinor, splitRemainderMinor, splits.length, txType, walletId]);
+
+  const handlePickReceipt = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        quality: 0.7,
+        allowsEditing: false,
+      });
+      if (!result.canceled && result.assets[0]?.uri) {
+        setReceiptUri(result.assets[0].uri);
+      }
+    } catch {
+      // Ignore picker errors on unsupported environments
+    }
+  };
+
+  const handleAddTag = () => {
+    const clean = tagDraft.trim().replace(/^#+/, '').toLowerCase();
+    if (!clean) return;
+    if (!tags.includes(clean)) {
+      setTags((prev) => [...prev, clean]);
+    }
+    setTagDraft('');
+  };
+
+  const handleAddSplitRow = () => {
+    const fallbackCat = availableCategories[1]?.id ?? availableCategories[0]?.id ?? 'other';
+    const defaultAmt = splitRemainderMinor > 0 ? Math.trunc(splitRemainderMinor / 2) : 0;
+    setSplits((prev) => [
+      ...prev,
+      {
+        id: `sp-${Date.now().toString(36)}-${prev.length}`,
+        categoryId: fallbackCat,
+        amountMinor: defaultAmt,
+      },
+    ]);
+  };
+
   const handleSave = () => {
-    if (!evalResult.isValid || evalResult.totalMinor <= 0) return;
-    const targetWalletId = walletId || state.wallets[0]?.id || 'wal-cash';
+    if (!canSave) return;
+    const sourceWalletId = walletId || state.wallets[0]?.id || 'wal-cash';
+
+    const targetDate = editingTx
+      ? new Date(editingTx.createdAt)
+      : new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000);
 
     if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
 
+    const cleanSplits =
+      txType !== 'transfer' && splits.length > 0
+        ? splits.filter((s) => s.amountMinor > 0)
+        : undefined;
+
+    const payload = {
+      type: txType,
+      amountMinor: evalResult.totalMinor,
+      categoryId: txType === 'transfer' ? 'other' : categoryId,
+      walletId: sourceWalletId,
+      destinationWalletId: txType === 'transfer' ? destWalletId : undefined,
+      splits: cleanSplits && cleanSplits.length > 0 ? cleanSplits : undefined,
+      tags: tags.length > 0 ? tags : undefined,
+      note: note.trim(),
+      receiptUri,
+      reaction: txType === 'expense' ? reaction : undefined,
+      isPending: isPending || undefined,
+      createdAt: targetDate.toISOString(),
+    };
+
     if (editingTx) {
-      updateTransaction({
-        ...editingTx,
-        type: txType,
-        amountMinor: evalResult.totalMinor,
-        categoryId,
-        walletId: targetWalletId,
-        note: note.trim(),
-      });
+      updateTransaction({ ...editingTx, ...payload });
     } else {
-      addTransaction({
-        type: txType,
-        amountMinor: evalResult.totalMinor,
-        categoryId,
-        walletId: targetWalletId,
-        note: note.trim(),
-      });
+      addTransaction(payload);
+    }
+
+    setSavedToast(editingTx ? 'Updated!' : 'Logged!');
+    setTimeout(() => setSavedToast(null), 1600);
+    setVisible(false);
+  };
+
+  const handleBookmark = () => {
+    if (!evalResult.isValid) return;
+    const cat = state.categories.find((c) => c.id === categoryId);
+    addFavorite({
+      label: note.trim() || cat?.label || 'Quick Tap',
+      categoryId,
+      amountMinor: evalResult.totalMinor,
+      walletId: walletId || undefined,
+      type: txType === 'transfer' ? 'expense' : txType,
+      tags: tags.length > 0 ? tags : undefined,
+    });
+    if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+      Haptics.selectionAsync().catch(() => {});
+    }
+    setSavedToast('Bookmarked to Quick Tap');
+    setTimeout(() => setSavedToast(null), 1800);
+  };
+
+  const handleDuplicateEditing = () => {
+    if (!editingTx) return;
+    duplicateTransaction(editingTx.id);
+    if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
     setVisible(false);
+  };
+
+  const togglePanel = (panel: DisclosurePanel) => {
+    setOpenPanel((prev) => (prev === panel ? null : panel));
   };
 
   const contextValue = useMemo(
@@ -139,6 +303,17 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   return (
     <QuickAddContext value={contextValue}>
       {children}
+
+      {savedToast && (
+        <Animated.View
+          entering={FadeIn.duration(160)}
+          exiting={FadeOut.duration(180)}
+          style={[styles.microToast, { top: insets.top + spacing.md }]}
+          pointerEvents="none">
+          <Text style={styles.microToastText}>{savedToast}</Text>
+        </Animated.View>
+      )}
+
       <Modal
         visible={visible}
         animationType="slide"
@@ -152,39 +327,64 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
               paddingBottom: insets.bottom + spacing.md,
             },
           ]}>
-          {/* Header */}
+          {/* Header: 3-way mode toggle + Bookmark/Duplicate/Close */}
           <View style={styles.sheetHeader}>
             <View style={styles.typeToggle}>
-              {(['expense', 'income'] as const).map((t) => {
+              {(['expense', 'income', 'transfer'] as const).map((t) => {
                 const active = txType === t;
+                const label = t === 'expense' ? 'Spend' : t === 'income' ? 'Income' : 'Transfer';
                 return (
                   <TactilePressable
                     key={t}
                     haptic="selection"
                     onPress={() => {
                       setTxType(t);
+                      setOpenPanel(null);
                       if (t === 'income' && categoryId === 'coffee') {
                         setCategoryId('salary');
-                      } else if (t === 'expense' && (categoryId === 'salary' || categoryId === 'freelance')) {
+                      } else if (
+                        t === 'expense' &&
+                        (categoryId === 'salary' || categoryId === 'freelance')
+                      ) {
                         setCategoryId('coffee');
                       }
                     }}
                     style={[styles.typeBtn, active && styles.typeBtnActive]}>
                     <Text style={[styles.typeBtnText, active && styles.typeBtnTextActive]}>
-                      {t === 'expense' ? 'Spend' : 'Income'}
+                      {label}
                     </Text>
                   </TactilePressable>
                 );
               })}
             </View>
 
-            <TactilePressable
-              onPress={closeQuickAdd}
-              hitSlop={10}
-              accessibilityLabel="Close quick add"
-              style={styles.closeBtn}>
-              <X size={20} color={colors.text} strokeWidth={2.2} />
-            </TactilePressable>
+            <View style={styles.headerActions}>
+              {editingTx ? (
+                <TactilePressable
+                  onPress={handleDuplicateEditing}
+                  hitSlop={8}
+                  accessibilityLabel="Duplicate entry"
+                  style={styles.iconBtn}>
+                  <Copy size={17} color={colors.text} strokeWidth={2} />
+                </TactilePressable>
+              ) : (
+                <TactilePressable
+                  onPress={handleBookmark}
+                  hitSlop={8}
+                  accessibilityLabel="Bookmark as Quick Tap"
+                  style={styles.iconBtn}>
+                  <Bookmark size={17} color={colors.text} strokeWidth={2} />
+                </TactilePressable>
+              )}
+
+              <TactilePressable
+                onPress={closeQuickAdd}
+                hitSlop={10}
+                accessibilityLabel="Close quick add"
+                style={styles.iconBtn}>
+                <X size={20} color={colors.text} strokeWidth={2.2} />
+              </TactilePressable>
+            </View>
           </View>
 
           {/* Amount + Calculator Display */}
@@ -199,85 +399,461 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
             )}
           </View>
 
-          {/* Category Strip */}
+          {/* Primary Surface: Category or Transfer Accounts */}
+          {txType === 'transfer' ? (
+            <View style={styles.transferBox}>
+              <View style={styles.transferCol}>
+                <Text style={styles.transferLabel}>FROM</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.walletStrip}>
+                  {state.wallets.map((w) => {
+                    const selected = walletId === w.id;
+                    return (
+                      <TactilePressable
+                        key={w.id}
+                        haptic="selection"
+                        onPress={() => setWalletId(w.id)}
+                        style={[styles.walletPill, selected && styles.walletPillActive]}>
+                        <Text
+                          style={[
+                            styles.walletPillText,
+                            selected && styles.walletPillTextActive,
+                          ]}>
+                          {w.name}
+                        </Text>
+                      </TactilePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <ArrowRight size={16} color={colors.textMuted} strokeWidth={2} />
+
+              <View style={styles.transferCol}>
+                <Text style={styles.transferLabel}>TO</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.walletStrip}>
+                  {state.wallets.map((w) => {
+                    const selected = destWalletId === w.id;
+                    const disabled = w.id === walletId;
+                    return (
+                      <TactilePressable
+                        key={w.id}
+                        haptic="selection"
+                        disabled={disabled}
+                        onPress={() => setDestWalletId(w.id)}
+                        style={[
+                          styles.walletPill,
+                          selected && styles.walletPillActive,
+                          disabled && styles.walletPillDisabled,
+                        ]}>
+                        <Text
+                          style={[
+                            styles.walletPillText,
+                            selected && styles.walletPillTextActive,
+                          ]}>
+                          {w.name}
+                        </Text>
+                      </TactilePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            </View>
+          ) : (
+            <>
+              <View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.chipStrip}>
+                  {availableCategories.map((cat) => {
+                    const selected = categoryId === cat.id;
+                    return (
+                      <TactilePressable
+                        key={cat.id}
+                        haptic="selection"
+                        onPress={() => setCategoryId(cat.id)}
+                        style={[styles.catChip, selected && styles.catChipActive]}>
+                        <CategoryIcon
+                          categoryId={cat.id}
+                          category={cat}
+                          size={15}
+                          color={selected ? colors.invertedText : colors.text}
+                        />
+                        <Text style={[styles.catLabel, selected && styles.catLabelActive]}>
+                          {cat.label}
+                        </Text>
+                      </TactilePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
+              <View>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  keyboardShouldPersistTaps="handled"
+                  contentContainerStyle={styles.walletStrip}>
+                  {state.wallets.map((w) => {
+                    const selected = (walletId || state.wallets[0]?.id) === w.id;
+                    return (
+                      <TactilePressable
+                        key={w.id}
+                        haptic="selection"
+                        onPress={() => setWalletId(w.id)}
+                        style={[styles.walletPill, selected && styles.walletPillActive]}>
+                        <Text
+                          style={[
+                            styles.walletPillText,
+                            selected && styles.walletPillTextActive,
+                          ]}>
+                          {w.name}
+                        </Text>
+                      </TactilePressable>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            </>
+          )}
+
+          {/* Progressive Disclosure Pills */}
           <View>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.chipStrip}>
-              {availableCategories.map((cat) => {
-                const selected = categoryId === cat.id;
+              contentContainerStyle={styles.disclosureStrip}>
+              {txType !== 'transfer' && (
+                <TactilePressable
+                  onPress={() => togglePanel('split')}
+                  style={[
+                    styles.disclosureChip,
+                    (openPanel === 'split' || splits.length > 0) && styles.disclosureChipActive,
+                  ]}>
+                  <Split
+                    size={13}
+                    color={
+                      openPanel === 'split' || splits.length > 0
+                        ? colors.invertedText
+                        : colors.textMuted
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.disclosureText,
+                      (openPanel === 'split' || splits.length > 0) && styles.disclosureTextActive,
+                    ]}>
+                    {splits.length > 0 ? `Split (${splits.length})` : '+ Split'}
+                  </Text>
+                </TactilePressable>
+              )}
+
+              <TactilePressable
+                onPress={() => togglePanel('tags')}
+                style={[
+                  styles.disclosureChip,
+                  (openPanel === 'tags' || tags.length > 0) && styles.disclosureChipActive,
+                ]}>
+                <Hash
+                  size={13}
+                  color={
+                    openPanel === 'tags' || tags.length > 0 ? colors.invertedText : colors.textMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.disclosureText,
+                    (openPanel === 'tags' || tags.length > 0) && styles.disclosureTextActive,
+                  ]}>
+                  {tags.length > 0 ? `${tags.length} tag` : 'Tag'}
+                </Text>
+              </TactilePressable>
+
+              <TactilePressable
+                onPress={handlePickReceipt}
+                style={[
+                  styles.disclosureChip,
+                  receiptUri && styles.disclosureChipActive,
+                ]}>
+                <Camera
+                  size={13}
+                  color={receiptUri ? colors.invertedText : colors.textMuted}
+                />
+                <Text
+                  style={[
+                    styles.disclosureText,
+                    receiptUri && styles.disclosureTextActive,
+                  ]}>
+                  {receiptUri ? 'Receipt ✓' : 'Receipt'}
+                </Text>
+              </TactilePressable>
+
+              <TactilePressable
+                onPress={() => togglePanel('note')}
+                style={[
+                  styles.disclosureChip,
+                  (openPanel === 'note' || Boolean(note)) && styles.disclosureChipActive,
+                ]}>
+                <MessageSquare
+                  size={13}
+                  color={
+                    openPanel === 'note' || Boolean(note) ? colors.invertedText : colors.textMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.disclosureText,
+                    (openPanel === 'note' || Boolean(note)) && styles.disclosureTextActive,
+                  ]}>
+                  {note ? 'Note ✓' : 'Note'}
+                </Text>
+              </TactilePressable>
+
+              <TactilePressable
+                onPress={() => togglePanel('date')}
+                style={[
+                  styles.disclosureChip,
+                  (openPanel === 'date' || dateOffsetDays > 0 || isPending) &&
+                    styles.disclosureChipActive,
+                ]}>
+                <Calendar
+                  size={13}
+                  color={
+                    openPanel === 'date' || dateOffsetDays > 0 || isPending
+                      ? colors.invertedText
+                      : colors.textMuted
+                  }
+                />
+                <Text
+                  style={[
+                    styles.disclosureText,
+                    (openPanel === 'date' || dateOffsetDays > 0 || isPending) &&
+                      styles.disclosureTextActive,
+                  ]}>
+                  {isPending
+                    ? 'Pending'
+                    : dateOffsetDays === 1
+                    ? 'Yesterday'
+                    : dateOffsetDays === 2
+                    ? '2d ago'
+                    : 'Date'}
+                </Text>
+              </TactilePressable>
+
+              {txType === 'expense' && (
+                <TactilePressable
+                  onPress={() => togglePanel('mood')}
+                  style={[
+                    styles.disclosureChip,
+                    (openPanel === 'mood' || Boolean(reaction)) && styles.disclosureChipActive,
+                  ]}>
+                  <Smile
+                    size={13}
+                    color={
+                      openPanel === 'mood' || Boolean(reaction)
+                        ? colors.invertedText
+                        : colors.textMuted
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.disclosureText,
+                      (openPanel === 'mood' || Boolean(reaction)) && styles.disclosureTextActive,
+                    ]}>
+                    {reaction
+                      ? REACTIONS.find((r) => r.id === reaction)?.emoji ?? 'Mood'
+                      : 'Mood'}
+                  </Text>
+                </TactilePressable>
+              )}
+            </ScrollView>
+          </View>
+
+          {/* Compact Receipt Preview Chip */}
+          {receiptUri && (
+            <View style={styles.receiptPreviewRow}>
+              <Image source={{ uri: receiptUri }} style={styles.receiptThumb} contentFit="cover" />
+              <Text style={styles.receiptLabel}>Receipt attached</Text>
+              <TactilePressable onPress={() => setReceiptUri(undefined)} hitSlop={8}>
+                <Trash2 size={14} color={colors.danger} />
+              </TactilePressable>
+            </View>
+          )}
+
+          {/* Expanded Optional Panel (only one open at a time) */}
+          {openPanel === 'note' && (
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              placeholder="Short note (optional)..."
+              placeholderTextColor={colors.textSubtle}
+              style={styles.noteInput}
+              returnKeyType="done"
+              autoFocus
+            />
+          )}
+
+          {openPanel === 'tags' && (
+            <View style={styles.panelBox}>
+              <View style={styles.tagInputRow}>
+                <TextInput
+                  value={tagDraft}
+                  onChangeText={setTagDraft}
+                  placeholder="Add #tag (e.g. work, trip)"
+                  placeholderTextColor={colors.textSubtle}
+                  style={[styles.noteInput, styles.flex]}
+                  onSubmitEditing={handleAddTag}
+                  returnKeyType="done"
+                />
+                <TactilePressable onPress={handleAddTag} style={styles.smallAddBtn}>
+                  <Plus size={16} color={colors.invertedText} />
+                </TactilePressable>
+              </View>
+              {tags.length > 0 && (
+                <View style={styles.tagPillsRow}>
+                  {tags.map((t) => (
+                    <TactilePressable
+                      key={t}
+                      onPress={() => setTags((prev) => prev.filter((item) => item !== t))}
+                      style={styles.tagPill}>
+                      <Text style={styles.tagPillText}>#{t} ×</Text>
+                    </TactilePressable>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
+          {openPanel === 'date' && (
+            <View style={styles.panelRow}>
+              {([0, 1, 2] as const).map((offset) => {
+                const active = dateOffsetDays === offset && !isPending;
+                const label = offset === 0 ? 'Today' : offset === 1 ? 'Yesterday' : '2 days ago';
                 return (
                   <TactilePressable
-                    key={cat.id}
-                    haptic="selection"
-                    onPress={() => setCategoryId(cat.id)}
-                    style={[styles.catChip, selected && styles.catChipActive]}>
-                    <CategoryIcon
-                      categoryId={cat.id}
-                      size={15}
-                      color={selected ? colors.invertedText : colors.text}
-                    />
-                    <Text style={[styles.catLabel, selected && styles.catLabelActive]}>
-                      {cat.label}
+                    key={offset}
+                    onPress={() => {
+                      setDateOffsetDays(offset);
+                      setIsPending(false);
+                    }}
+                    style={[styles.panelOption, active && styles.panelOptionActive]}>
+                    <Text style={[styles.panelOptionText, active && styles.panelOptionTextActive]}>
+                      {label}
                     </Text>
                   </TactilePressable>
                 );
               })}
-            </ScrollView>
-          </View>
+              <TactilePressable
+                onPress={() => setIsPending((v) => !v)}
+                style={[styles.panelOption, isPending && styles.panelOptionActive]}>
+                <Text style={[styles.panelOptionText, isPending && styles.panelOptionTextActive]}>
+                  Pending
+                </Text>
+              </TactilePressable>
+            </View>
+          )}
 
-          {/* Wallet Strip + Note */}
-          <View style={styles.metaRow}>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={styles.walletStrip}>
-              {state.wallets.map((w) => {
-                const selected = (walletId || state.wallets[0]?.id) === w.id;
+          {openPanel === 'mood' && (
+            <View style={styles.panelRow}>
+              {REACTIONS.map((item) => {
+                const active = reaction === item.id;
                 return (
                   <TactilePressable
-                    key={w.id}
-                    haptic="selection"
-                    onPress={() => setWalletId(w.id)}
-                    style={[styles.walletPill, selected && styles.walletPillActive]}>
-                    <Text
-                      style={[
-                        styles.walletPillText,
-                        selected && styles.walletPillTextActive,
-                      ]}>
-                      {w.name}
+                    key={item.id}
+                    onPress={() => setReaction(active ? undefined : item.id)}
+                    style={[styles.panelOption, active && styles.panelOptionActive]}>
+                    <Text style={[styles.panelOptionText, active && styles.panelOptionTextActive]}>
+                      {item.emoji} {item.label}
                     </Text>
                   </TactilePressable>
                 );
               })}
-            </ScrollView>
-          </View>
+            </View>
+          )}
 
-          <TextInput
-            value={note}
-            onChangeText={setNote}
-            placeholder="Add a quick note (optional)..."
-            placeholderTextColor={colors.textSubtle}
-            style={styles.noteInput}
-            returnKeyType="done"
-          />
+          {openPanel === 'split' && (
+            <View style={styles.panelBox}>
+              <View style={styles.splitHeader}>
+                <Text style={styles.splitRemainderText}>
+                  Remainder:{' '}
+                  {formatMinorUnits(splitRemainderMinor, state.currencyCode, {
+                    omitDecimalsIfZero: true,
+                  })}
+                </Text>
+                <TactilePressable onPress={handleAddSplitRow} style={styles.smallAddBtn}>
+                  <Plus size={14} color={colors.invertedText} />
+                </TactilePressable>
+              </View>
+              {splits.map((sp, idx) => (
+                <View key={sp.id} style={styles.splitRow}>
+                  <TactilePressable
+                    onPress={() => {
+                      const curIdx = availableCategories.findIndex((c) => c.id === sp.categoryId);
+                      const next = availableCategories[(curIdx + 1) % availableCategories.length];
+                      setSplits((prev) =>
+                        prev.map((row) =>
+                          row.id === sp.id ? { ...row, categoryId: next.id } : row
+                        )
+                      );
+                    }}
+                    style={styles.splitCatBtn}>
+                    <Text style={styles.splitCatText}>
+                      {state.categories.find((c) => c.id === sp.categoryId)?.label ?? sp.categoryId}
+                    </Text>
+                  </TactilePressable>
+
+                  <TextInput
+                    defaultValue={minorToInputString(sp.amountMinor, state.currencyCode)}
+                    onChangeText={(txt) => {
+                      const minor = parseMajorToMinor(txt, state.currencyCode);
+                      setSplits((prev) =>
+                        prev.map((row, rIdx) =>
+                          rIdx === idx ? { ...row, amountMinor: minor } : row
+                        )
+                      );
+                    }}
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    placeholderTextColor={colors.textSubtle}
+                    style={styles.splitAmtInput}
+                  />
+
+                  <TactilePressable
+                    onPress={() => setSplits((prev) => prev.filter((row) => row.id !== sp.id))}
+                    hitSlop={8}>
+                    <X size={16} color={colors.textMuted} />
+                  </TactilePressable>
+                </View>
+              ))}
+            </View>
+          )}
 
           {/* Calculator Numpad */}
           <View style={styles.numpadSection}>
-            <Numpad value={expression} onChange={setExpression} showOperators />
+            <Numpad
+              value={expression}
+              onChange={setExpression}
+              showOperators
+              compact={openPanel !== null}
+            />
           </View>
 
           {/* Save CTA */}
           <TactilePressable
             onPress={handleSave}
-            disabled={!evalResult.isValid}
+            disabled={!canSave}
             haptic="medium"
-            style={[styles.saveCta, !evalResult.isValid && styles.saveCtaDisabled]}>
+            style={[styles.saveCta, !canSave && styles.saveCtaDisabled]}>
             <Text style={styles.saveCtaText}>
-              {editingTx ? 'Update Entry' : 'Save Entry'}
+              {editingTx ? 'Update Entry' : txType === 'transfer' ? 'Save Transfer' : 'Save Entry'}
             </Text>
           </TactilePressable>
         </View>
@@ -287,16 +863,34 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
+  flex: {
+    flex: 1,
+  },
+  microToast: {
+    position: 'absolute',
+    alignSelf: 'center',
+    zIndex: 99,
+    backgroundColor: colors.invertedBg,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
+    borderRadius: radius.pill,
+  },
+  microToastText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
+    color: colors.invertedText,
+  },
   sheetRoot: {
     flex: 1,
     backgroundColor: colors.black,
     paddingHorizontal: spacing.lg,
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: spacing.sm,
   },
   typeToggle: {
     flexDirection: 'row',
@@ -304,12 +898,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.pill,
-    padding: 4,
-    gap: 4,
+    padding: 3,
+    gap: 2,
   },
   typeBtn: {
-    minHeight: 38,
-    paddingHorizontal: spacing.lg,
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     alignItems: 'center',
     justifyContent: 'center',
@@ -319,13 +913,17 @@ const styles = StyleSheet.create({
   },
   typeBtnText: {
     fontFamily: fontFamily.semibold,
-    fontSize: 14,
+    fontSize: 13,
     color: colors.textMuted,
   },
   typeBtnTextActive: {
     color: colors.invertedText,
   },
-  closeBtn: {
+  headerActions: {
+    flexDirection: 'row',
+    gap: spacing.xs,
+  },
+  iconBtn: {
     width: 44,
     height: 44,
     borderRadius: radius.pill,
@@ -345,21 +943,41 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     alignItems: 'flex-end',
     justifyContent: 'center',
-    minHeight: 84,
+    minHeight: 76,
   },
   expressionText: {
     fontFamily: fontFamily.extrabold,
-    fontSize: 34,
+    fontSize: 32,
     letterSpacing: -1,
     fontVariant: ['tabular-nums'],
     color: colors.text,
   },
   evaluatedText: {
     fontFamily: fontFamily.semibold,
-    fontSize: 15,
+    fontSize: 14,
     fontVariant: ['tabular-nums'],
     color: colors.textMuted,
     marginTop: 2,
+  },
+  transferBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    padding: spacing.md,
+  },
+  transferCol: {
+    flex: 1,
+    gap: 6,
+  },
+  transferLabel: {
+    fontFamily: fontFamily.bold,
+    fontSize: 10,
+    letterSpacing: 0.8,
+    color: colors.textMuted,
   },
   chipStrip: {
     gap: spacing.sm,
@@ -369,7 +987,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 40,
+    minHeight: 38,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
@@ -388,10 +1006,6 @@ const styles = StyleSheet.create({
   catLabelActive: {
     color: colors.invertedText,
   },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
   walletStrip: {
     gap: spacing.xs,
   },
@@ -408,6 +1022,9 @@ const styles = StyleSheet.create({
     borderColor: colors.text,
     backgroundColor: colors.cardElevated,
   },
+  walletPillDisabled: {
+    opacity: 0.35,
+  },
   walletPillText: {
     fontFamily: fontFamily.medium,
     fontSize: 12,
@@ -417,23 +1034,182 @@ const styles = StyleSheet.create({
     color: colors.text,
     fontFamily: fontFamily.semibold,
   },
+  disclosureStrip: {
+    gap: spacing.xs,
+    paddingVertical: 2,
+  },
+  disclosureChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  disclosureChipActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  disclosureText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  disclosureTextActive: {
+    fontFamily: fontFamily.semibold,
+    color: colors.invertedText,
+  },
+  receiptPreviewRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: spacing.xs,
+    paddingRight: spacing.md,
+  },
+  receiptThumb: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.xs,
+  },
+  receiptLabel: {
+    flex: 1,
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
   noteInput: {
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: radius.md,
-    borderCurve: 'continuous',
     paddingHorizontal: spacing.md,
-    minHeight: 44,
+    minHeight: 42,
     fontFamily: fontFamily.regular,
     fontSize: 14,
+    color: colors.text,
+  },
+  panelBox: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+    gap: spacing.xs,
+  },
+  tagInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  smallAddBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: radius.md,
+    backgroundColor: colors.invertedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tagPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  tagPill: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: 4,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  tagPillText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.text,
+  },
+  panelRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+  },
+  panelOption: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  panelOptionActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  panelOptionText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.text,
+  },
+  panelOptionTextActive: {
+    fontFamily: fontFamily.bold,
+    color: colors.invertedText,
+  },
+  splitHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  splitRemainderText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    color: colors.textMuted,
+  },
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  splitCatBtn: {
+    paddingHorizontal: spacing.md,
+    minHeight: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    justifyContent: 'center',
+  },
+  splitCatText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.text,
+  },
+  splitAmtInput: {
+    flex: 1,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.sm,
+    paddingHorizontal: spacing.sm,
+    minHeight: 36,
+    fontFamily: fontFamily.semibold,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
     color: colors.text,
   },
   numpadSection: {
     marginTop: 'auto',
   },
   saveCta: {
-    minHeight: 54,
+    minHeight: 52,
     borderRadius: radius.pill,
     backgroundColor: colors.invertedBg,
     alignItems: 'center',
