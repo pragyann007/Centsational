@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import {
+  CalendarClock,
   Check,
   ChevronRight,
   Download,
@@ -26,6 +27,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { WalletIcon } from '@/components/category-icon';
 import { CategoryManagerSheet } from '@/components/category-manager-sheet';
+import { RecurringSheet } from '@/components/recurring-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TrashBinSheet } from '@/components/trash-bin-sheet';
 import { WALLET_TEMPLATES } from '@/constants/categories';
@@ -42,6 +44,7 @@ export function MoreScreen() {
     setCurrency,
     addWallet,
     addLendBorrow,
+    recordDebtRepayment,
     toggleLendBorrowSettled,
     resetAllData,
   } = useAppStore();
@@ -55,10 +58,14 @@ export function MoreScreen() {
   const [addingLedger, setAddingLedger] = useState(false);
   const [person, setPerson] = useState('');
   const [ledgerAmount, setLedgerAmount] = useState('');
+  const [ledgerDueDate, setLedgerDueDate] = useState('');
   const [ledgerDir, setLedgerDir] = useState<'lent' | 'borrowed'>('lent');
+  const [repayingId, setRepayingId] = useState<string | null>(null);
+  const [repayAmount, setRepayAmount] = useState('');
 
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
+  const [recurringOpen, setRecurringOpen] = useState(false);
 
   const { assets, liabilities } = useMemo(() => {
     const assetList: Wallet[] = [];
@@ -92,11 +99,21 @@ export function MoreScreen() {
       person: person.trim(),
       direction: ledgerDir,
       amountMinor: minor,
+      dueDate: ledgerDueDate.trim() || undefined,
       note: '',
     });
     setPerson('');
     setLedgerAmount('');
+    setLedgerDueDate('');
     setAddingLedger(false);
+  };
+
+  const handleRecordRepayment = (id: string) => {
+    const minor = parseMajorToMinor(repayAmount, state.currencyCode);
+    if (minor <= 0) return;
+    recordDebtRepayment(id, minor);
+    setRepayingId(null);
+    setRepayAmount('');
   };
 
   const handleExport = async () => {
@@ -293,6 +310,13 @@ export function MoreScreen() {
               placeholderTextColor={colors.textSubtle}
               style={styles.input}
             />
+            <TextInput
+              value={ledgerDueDate}
+              onChangeText={setLedgerDueDate}
+              placeholder="Due date (optional, e.g. 2027-01-15)"
+              placeholderTextColor={colors.textSubtle}
+              style={styles.input}
+            />
             <View style={styles.inlineRow}>
               <TextInput
                 value={ledgerAmount}
@@ -315,37 +339,82 @@ export function MoreScreen() {
               No open IOUs. Keep track of split dinners or borrowed cash here.
             </Text>
           ) : (
-            state.lendBorrow.map((entry, idx) => (
-              <TactilePressable
-                key={entry.id}
-                onPress={() => toggleLendBorrowSettled(entry.id)}
-                style={[styles.rowItem, idx > 0 && styles.rowDivider]}>
-                <View>
-                  <Text
-                    style={[
-                      styles.rowTitle,
-                      entry.settled && styles.settledText,
-                    ]}>
-                    {entry.person}
-                  </Text>
-                  <Text style={styles.rowSub}>
-                    {entry.direction === 'lent' ? 'Owes you' : 'You owe'} •{' '}
-                    {entry.settled ? 'Settled' : 'Tap to settle'}
-                  </Text>
+            state.lendBorrow.map((entry, idx) => {
+              const remainingMinor = Math.max(0, entry.amountMinor - entry.paidMinor);
+              const isRepaying = repayingId === entry.id;
+              return (
+                <View key={entry.id} style={[idx > 0 && styles.rowDivider]}>
+                  <TactilePressable
+                    onPress={() => {
+                      if (entry.settled) {
+                        toggleLendBorrowSettled(entry.id);
+                      } else {
+                        setRepayingId(isRepaying ? null : entry.id);
+                        setRepayAmount('');
+                      }
+                    }}
+                    style={styles.rowItem}>
+                    <View style={styles.flex}>
+                      <Text
+                        style={[
+                          styles.rowTitle,
+                          entry.settled && styles.settledText,
+                        ]}>
+                        {entry.person}
+                      </Text>
+                      <Text style={styles.rowSub}>
+                        {entry.direction === 'lent' ? 'Owes you' : 'You owe'}
+                        {entry.paidMinor > 0 && !entry.settled
+                          ? ` • Paid ${formatMinorUnits(entry.paidMinor, state.currencyCode, {
+                              hidden: state.hideAmounts,
+                              omitDecimalsIfZero: true,
+                            })}`
+                          : ''}
+                        {entry.dueDate ? ` • Due ${entry.dueDate}` : ''}
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        styles.rowAmount,
+                        entry.direction === 'lent' && { color: colors.positive },
+                        entry.settled && styles.settledText,
+                      ]}>
+                      {formatMinorUnits(remainingMinor, state.currencyCode, {
+                        hidden: state.hideAmounts,
+                        omitDecimalsIfZero: true,
+                      })}
+                    </Text>
+                  </TactilePressable>
+
+                  {isRepaying && (
+                    <View style={styles.inlineRow}>
+                      <TextInput
+                        value={repayAmount}
+                        onChangeText={(t) => setRepayAmount(t.replace(/[^0-9.]/g, ''))}
+                        keyboardType="decimal-pad"
+                        placeholder="Partial repayment"
+                        placeholderTextColor={colors.textSubtle}
+                        style={[styles.input, styles.flex]}
+                        autoFocus
+                      />
+                      <TactilePressable
+                        onPress={() => handleRecordRepayment(entry.id)}
+                        style={styles.confirmBtn}>
+                        <Check size={16} color={colors.invertedText} strokeWidth={2.5} />
+                      </TactilePressable>
+                      <TactilePressable
+                        onPress={() => {
+                          toggleLendBorrowSettled(entry.id);
+                          setRepayingId(null);
+                        }}
+                        style={styles.settleAllBtn}>
+                        <Text style={styles.settleAllText}>Settle</Text>
+                      </TactilePressable>
+                    </View>
+                  )}
                 </View>
-                <Text
-                  style={[
-                    styles.rowAmount,
-                    entry.direction === 'lent' && { color: colors.positive },
-                    entry.settled && styles.settledText,
-                  ]}>
-                  {formatMinorUnits(entry.amountMinor, state.currencyCode, {
-                    hidden: state.hideAmounts,
-                    omitDecimalsIfZero: true,
-                  })}
-                </Text>
-              </TactilePressable>
-            ))
+              );
+            })
           )}
         </View>
       </View>
@@ -370,6 +439,16 @@ export function MoreScreen() {
               thumbColor={state.hideAmounts ? colors.invertedText : colors.text}
             />
           </View>
+
+          <TactilePressable
+            onPress={() => setRecurringOpen(true)}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <CalendarClock size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Recurring &amp; Bill Reminders</Text>
+            </View>
+            <Text style={styles.rowSub}>{state.recurringRules.length}</Text>
+          </TactilePressable>
 
           <TactilePressable
             onPress={() => setCategoriesOpen(true)}
@@ -421,6 +500,11 @@ export function MoreScreen() {
           </TactilePressable>
         </View>
       </View>
+
+      <RecurringSheet
+        visible={recurringOpen}
+        onClose={() => setRecurringOpen(false)}
+      />
 
       <CategoryManagerSheet
         visible={categoriesOpen}
@@ -635,5 +719,20 @@ const styles = StyleSheet.create({
   },
   dirTextActive: {
     color: colors.invertedText,
+  },
+  settleAllBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.md,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  settleAllText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
+    color: colors.text,
   },
 });
