@@ -28,6 +28,7 @@ import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
+import { CategoryPickerDialog } from '@/components/category-picker-dialog';
 import { Numpad } from '@/components/numpad';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { REACTIONS } from '@/constants/categories';
@@ -99,6 +100,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const [dateOffsetDays, setDateOffsetDays] = useState<0 | 1 | 2>(0);
   const [isPending, setIsPending] = useState(false);
   const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
+  const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   const openQuickAdd = useCallback(
@@ -164,6 +166,21 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
     [state.categories, txType]
   );
 
+  const selectedCategoryMeta = useMemo(
+    () =>
+      state.categories.find((c) => c.id === categoryId) ??
+      availableCategories[0] ??
+      state.categories[0],
+    [availableCategories, categoryId, state.categories]
+  );
+
+  const quickCategoryPills = useMemo(() => {
+    const top = availableCategories.slice(0, 5);
+    if (selectedCategoryMeta && !top.some((c) => c.id === selectedCategoryMeta.id)) {
+      return [selectedCategoryMeta, ...top.slice(0, 4)];
+    }
+    return top;
+  }, [availableCategories, selectedCategoryMeta]);
   const splitRemainderMinor = useMemo(
     () =>
       computeSplitRemainderMinor(
@@ -472,7 +489,14 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
                   showsHorizontalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                   contentContainerStyle={styles.chipStrip}>
-                  {availableCategories.map((cat) => {
+                  <TactilePressable
+                    haptic="selection"
+                    onPress={() => setCategoryPickerOpen(true)}
+                    style={[styles.catChip, styles.catChipBrowse]}>
+                    <Text style={styles.catLabel}>All Categories ▾</Text>
+                  </TactilePressable>
+
+                  {quickCategoryPills.map((cat) => {
                     const selected = categoryId === cat.id;
                     return (
                       <TactilePressable
@@ -857,6 +881,19 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
             </Text>
           </TactilePressable>
         </View>
+
+        <CategoryPickerDialog
+          visible={categoryPickerOpen}
+          initialMode={txType === 'income' ? 'income' : 'expense'}
+          selectedId={categoryId}
+          onSelect={(id, pickedMode) => {
+            setCategoryId(id);
+            if (txType !== pickedMode) {
+              setTxType(pickedMode);
+            }
+          }}
+          onClose={() => setCategoryPickerOpen(false)}
+        />
       </Modal>
     </QuickAddContext>
   );
@@ -997,6 +1034,10 @@ const styles = StyleSheet.create({
   catChipActive: {
     backgroundColor: colors.invertedBg,
     borderColor: colors.invertedBg,
+  },
+  catChipBrowse: {
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.cardElevated,
   },
   catLabel: {
     fontFamily: fontFamily.semibold,
