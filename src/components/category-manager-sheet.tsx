@@ -38,6 +38,7 @@ export function CategoryManagerSheet({ visible, onClose }: CategoryManagerSheetP
     addCategory({
       label: newName.trim(),
       type: newType,
+      group: 'Custom',
       iconName: 'tag',
       emoji: newEmoji,
       color: newColor,

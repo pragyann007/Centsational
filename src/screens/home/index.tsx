@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { Bell, BellOff, Eye, EyeOff, RotateCcw, Search, Zap } from 'lucide-react-native';
+import { Bell, BellOff, CalendarCheck, Eye, EyeOff, Flame, RotateCcw, Search, Zap } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   ScrollView,
@@ -17,7 +17,7 @@ import { useQuickAdd } from '@/components/quick-add-sheet';
 import { SearchSheet } from '@/components/search-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TransactionRow } from '@/components/transaction-row';
-import { useAppStore } from '@/store/app-store';
+import { toLocalDateKey, useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing, typography } from '@/theme';
 import type { QuickFavorite, Transaction, Wallet } from '@/types/finance';
 import { formatMinorUnits } from '@/utils/money';
@@ -54,17 +54,32 @@ export function HomeScreen() {
     totalBalanceMinor,
     todaySpentMinor,
     monthSpentMinor,
+    streakCount,
+    missedYesterdayKey,
     toggleHideAmounts,
     toggleReminders,
     addTransaction,
     duplicateTransaction,
     deleteTransaction,
     undoDeleteTransaction,
+    toggleNoSpendDay,
+    forgiveStreakDay,
+    markRecurringPaid,
   } = useAppStore();
   const { openQuickAdd } = useQuickAdd();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
+
+  const todayKey = toLocalDateKey();
+  const isNoSpendToday = state.habits.noSpendDates.includes(todayKey);
+  const dueBill = useMemo(
+    () =>
+      state.remindersEnabled
+        ? state.recurringRules.find((r) => r.active && r.nextDueDate <= todayKey)
+        : undefined,
+    [state.recurringRules, state.remindersEnabled, todayKey]
+  );
 
   const walletNameMap = useMemo(() => {
     const map: Record<string, string> = {};
@@ -244,7 +259,59 @@ export function HomeScreen() {
             ]}
           />
         </View>
+
+        {/* Habit Row: No-Spend Day & Forgiving Streak */}
+        <View style={styles.habitRow}>
+          <TactilePressable
+            haptic="selection"
+            onPress={() => toggleNoSpendDay(todayKey)}
+            style={[styles.habitPill, isNoSpendToday && styles.habitPillActive]}>
+            <CalendarCheck
+              size={13}
+              color={isNoSpendToday ? colors.invertedText : colors.textMuted}
+            />
+            <Text style={[styles.habitText, isNoSpendToday && styles.habitTextActive]}>
+              {isNoSpendToday ? 'No-Spend ✓' : 'No-Spend Day'}
+            </Text>
+          </TactilePressable>
+
+          <View style={styles.habitPill}>
+            <Flame size={13} color={streakCount > 0 ? colors.warning : colors.textMuted} />
+            <Text style={styles.habitText}>
+              {streakCount}d streak
+            </Text>
+          </View>
+
+          {missedYesterdayKey && (
+            <TactilePressable
+              haptic="selection"
+              onPress={() => forgiveStreakDay(missedYesterdayKey)}
+              style={styles.forgivePill}>
+              <Text style={styles.forgiveText}>Repair yesterday</Text>
+            </TactilePressable>
+          )}
+        </View>
       </View>
+
+      {dueBill && (
+        <View style={styles.dueBillBanner}>
+          <View style={styles.flex}>
+            <Text style={styles.dueBillTitle}>{dueBill.title} due</Text>
+            <Text style={styles.dueBillSub}>
+              {formatMinorUnits(dueBill.amountMinor, state.currencyCode, {
+                hidden: state.hideAmounts,
+                omitDecimalsIfZero: true,
+              })}
+            </Text>
+          </View>
+          <TactilePressable
+            haptic="medium"
+            onPress={() => markRecurringPaid(dueBill.id)}
+            style={styles.markPaidBtn}>
+            <Text style={styles.markPaidText}>Mark Paid</Text>
+          </TactilePressable>
+        </View>
+      )}
 
       {/* Quick Favorites Row */}
       <View style={styles.sectionBlock}>
@@ -677,6 +744,84 @@ const styles = StyleSheet.create({
   undoBtnText: {
     fontFamily: fontFamily.bold,
     fontSize: 13,
+    color: colors.invertedText,
+  },
+  flex: {
+    flex: 1,
+  },
+  habitRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginTop: 2,
+  },
+  habitPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  habitPillActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  habitText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  habitTextActive: {
+    color: colors.invertedText,
+  },
+  forgivePill: {
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.warningBg,
+    justifyContent: 'center',
+  },
+  forgiveText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
+    color: colors.warning,
+  },
+  dueBillBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  dueBillTitle: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  dueBillSub: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    color: colors.textMuted,
+  },
+  markPaidBtn: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+    justifyContent: 'center',
+  },
+  markPaidText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
     color: colors.invertedText,
   },
 });
