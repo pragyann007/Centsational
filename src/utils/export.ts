@@ -1,4 +1,4 @@
-import { File, Paths } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
@@ -7,9 +7,41 @@ import { getCategoryMeta } from '@/constants/categories';
 import { toLocalDateKey } from '@/store/app-store';
 import type { PersistedAppState, Transaction } from '@/types/finance';
 import { aggregatePeriodStats, filterTransactionsInRange } from '@/utils/analytics';
-import { formatMinorUnits } from '@/utils/money';
+import { formatMinorUnits, getCurrencyMeta } from '@/utils/money';
 
 export type ExportFormat = 'csv' | 'xlsx' | 'pdf';
+
+export type ExportErrorCode =
+  | 'EXP_PDF_RENDER'
+  | 'EXP_FILE_VERIFY'
+  | 'EXP_FILE_WRITE'
+  | 'EXP_SHARE_UNAVAILABLE'
+  | 'EXP_SHARE_FAILED';
+
+export class ExportPipelineError extends Error {
+  readonly code: ExportErrorCode;
+  readonly userTitle: string;
+  readonly userMessage: string;
+  readonly canFallbackToCsv: boolean;
+
+  constructor(opts: {
+    code: ExportErrorCode;
+    userTitle: string;
+    userMessage: string;
+    canFallbackToCsv?: boolean;
+    cause?: unknown;
+  }) {
+    super(opts.userMessage);
+    this.name = 'ExportPipelineError';
+    this.code = opts.code;
+    this.userTitle = opts.userTitle;
+    this.userMessage = opts.userMessage;
+    this.canFallbackToCsv = Boolean(opts.canFallbackToCsv);
+    if (opts.cause !== undefined) {
+      this.cause = opts.cause;
+    }
+  }
+}
 
 export interface ExportRequest {
   state: PersistedAppState;
@@ -18,7 +50,24 @@ export interface ExportRequest {
   endDate: Date | null;
   rangeLabel: string;
   currentNetWorthMinor: number;
+  /** Defaults to req.state.hideAmounts so exports always respect privacy masking. */
+  hideAmounts?: boolean;
 }
+
+export interface ExportResult {
+  fileName: string;
+  fileUri: string;
+  count: number;
+  truncatedCount: number;
+  masked: boolean;
+  shared: boolean;
+  printedViaWeb?: boolean;
+}
+
+const MAX_PDF_ROWS = 300;
+const STALE_TEMP_MS = 60 * 60 * 1000;
+const PDF_PAGE_WIDTH = 612;
+const PDF_PAGE_HEIGHT = 792;
 
 function escapeCsvCell(value: string | number | undefined | null): string {
   const str = value == null ? '' : String(value);
@@ -37,6 +86,10 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function maskedLabel(currencyCode: PersistedAppState['currencyCode']): string {
+  return `${getCurrencyMeta(currencyCode).symbol} ••••`;
+}
+
 function resolveExportTransactions(
   transactions: Transaction[],
   startDate: Date | null,
@@ -51,8 +104,29 @@ function resolveExportTransactions(
   );
 }
 
-function buildTransactionRows(state: PersistedAppState, transactions: Transaction[]) {
+interface ExportRow {
+  date: string;
+  time: string;
+  type: string;
+  category: string;
+  account: string;
+  destinationAccount: string;
+  amountFormatted: string;
+  amountMinor: number | string;
+  currency: string;
+  note: string;
+  tags: string;
+  reaction: string;
+  splits: string;
+}
+
+function buildTransactionRows(
+  state: PersistedAppState,
+  transactions: Transaction[],
+  hideAmounts: boolean
+): ExportRow[] {
   const walletMap = new Map(state.wallets.map((w) => [w.id, w.name]));
+  const hiddenVal = maskedLabel(state.currencyCode);
 
   return transactions.map((tx) => {
     const d = new Date(tx.createdAt);
@@ -61,19 +135,23 @@ function buildTransactionRows(state: PersistedAppState, transactions: Transactio
     const destName = tx.destinationWalletId
       ? walletMap.get(tx.destinationWalletId) ?? tx.destinationWalletId
       : '';
-    const signedMinor =
-      tx.type === 'expense' ? -tx.amountMinor : tx.amountMinor;
-    const formatted = formatMinorUnits(
-      tx.type === 'transfer' ? tx.amountMinor : signedMinor,
-      state.currencyCode,
-      { showSign: tx.type !== 'transfer' }
-    );
+    const signedMinor = tx.type === 'expense' ? -tx.amountMinor : tx.amountMinor;
+    const formatted = hideAmounts
+      ? hiddenVal
+      : formatMinorUnits(
+          tx.type === 'transfer' ? tx.amountMinor : signedMinor,
+          state.currencyCode,
+          { showSign: tx.type !== 'transfer' }
+        );
     const splitsText =
       tx.splits && tx.splits.length > 0
         ? tx.splits
             .map((sp) => {
               const spCat = getCategoryMeta(sp.categoryId, state.categories);
-              return `${spCat.label}: ${formatMinorUnits(sp.amountMinor, state.currencyCode)}`;
+              const spAmt = hideAmounts
+                ? hiddenVal
+                : formatMinorUnits(sp.amountMinor, state.currencyCode);
+              return `${spCat.label}: ${spAmt}`;
             })
             .join('; ')
         : '';
@@ -86,7 +164,7 @@ function buildTransactionRows(state: PersistedAppState, transactions: Transactio
       account: walletName,
       destinationAccount: destName,
       amountFormatted: formatted,
-      amountMinor: tx.type === 'transfer' ? tx.amountMinor : signedMinor,
+      amountMinor: hideAmounts ? 'HIDDEN' : tx.type === 'transfer' ? tx.amountMinor : signedMinor,
       currency: state.currencyCode,
       note: tx.note || '',
       tags: (tx.tags ?? []).map((t) => `#${t}`).join(' '),
@@ -98,7 +176,8 @@ function buildTransactionRows(state: PersistedAppState, transactions: Transactio
 
 export function buildCsvContent(
   state: PersistedAppState,
-  transactions: Transaction[]
+  transactions: Transaction[],
+  hideAmounts = state.hideAmounts
 ): string {
   const headers = [
     'Date',
@@ -116,7 +195,7 @@ export function buildCsvContent(
     'Splits',
   ];
 
-  const rows = buildTransactionRows(state, transactions);
+  const rows = buildTransactionRows(state, transactions, hideAmounts);
   const lines = [
     headers.map(escapeCsvCell).join(','),
     ...rows.map((r) =>
@@ -148,10 +227,12 @@ export function buildXlsxBytes(
   state: PersistedAppState,
   transactions: Transaction[],
   rangeLabel: string,
-  currentNetWorthMinor: number
+  currentNetWorthMinor: number,
+  hideAmounts = state.hideAmounts
 ): Uint8Array {
   const summary = aggregatePeriodStats(transactions);
-  const rows = buildTransactionRows(state, transactions);
+  const rows = buildTransactionRows(state, transactions, hideAmounts);
+  const hiddenVal = maskedLabel(state.currencyCode);
 
   const wb = XLSX.utils.book_new();
 
@@ -161,27 +242,30 @@ export function buildXlsxBytes(
     ['Period', rangeLabel],
     ['Generated', new Date().toISOString()],
     ['Currency', state.currencyCode],
+    ['Amounts Masked', hideAmounts ? 'Yes (Hide Amounts ON)' : 'No'],
     [],
     ['Metric', 'Formatted', 'Minor Units'],
     [
       'Total Income',
-      formatMinorUnits(summary.totalIncomeMinor, state.currencyCode),
-      summary.totalIncomeMinor,
+      hideAmounts ? hiddenVal : formatMinorUnits(summary.totalIncomeMinor, state.currencyCode),
+      hideAmounts ? 'HIDDEN' : summary.totalIncomeMinor,
     ],
     [
       'Total Expense',
-      formatMinorUnits(summary.totalExpenseMinor, state.currencyCode),
-      summary.totalExpenseMinor,
+      hideAmounts ? hiddenVal : formatMinorUnits(summary.totalExpenseMinor, state.currencyCode),
+      hideAmounts ? 'HIDDEN' : summary.totalExpenseMinor,
     ],
     [
       'Net Cashflow',
-      formatMinorUnits(summary.netMinor, state.currencyCode, { showSign: true }),
-      summary.netMinor,
+      hideAmounts
+        ? hiddenVal
+        : formatMinorUnits(summary.netMinor, state.currencyCode, { showSign: true }),
+      hideAmounts ? 'HIDDEN' : summary.netMinor,
     ],
     [
       'Current Net Worth',
-      formatMinorUnits(currentNetWorthMinor, state.currencyCode),
-      currentNetWorthMinor,
+      hideAmounts ? hiddenVal : formatMinorUnits(currentNetWorthMinor, state.currencyCode),
+      hideAmounts ? 'HIDDEN' : currentNetWorthMinor,
     ],
     [],
     ['Category Breakdown', 'Amount (Formatted)', 'Minor Units', '% of Spend'],
@@ -193,9 +277,9 @@ export function buildXlsxBytes(
           : 0;
       return [
         cat.label,
-        formatMinorUnits(item.amountMinor, state.currencyCode),
-        item.amountMinor,
-        `${pct}%`,
+        hideAmounts ? hiddenVal : formatMinorUnits(item.amountMinor, state.currencyCode),
+        hideAmounts ? 'HIDDEN' : item.amountMinor,
+        hideAmounts ? 'HIDDEN' : `${pct}%`,
       ];
     }),
   ];
@@ -244,8 +328,8 @@ export function buildXlsxBytes(
     ...state.wallets.map((w) => [
       w.name,
       w.type,
-      formatMinorUnits(w.balanceMinor, state.currencyCode),
-      w.balanceMinor,
+      hideAmounts ? hiddenVal : formatMinorUnits(w.balanceMinor, state.currencyCode),
+      hideAmounts ? 'HIDDEN' : w.balanceMinor,
       state.currencyCode,
     ]),
   ];
@@ -256,14 +340,27 @@ export function buildXlsxBytes(
   return out instanceof Uint8Array ? out : new Uint8Array(out);
 }
 
+/**
+ * Generates print-safe, table-based HTML for Android WebView and iOS WKWebView.
+ * Avoids flexbox gap and modern CSS that older Android System WebViews fail to paginate.
+ */
 export function buildPdfHtml(
   state: PersistedAppState,
   transactions: Transaction[],
   rangeLabel: string,
-  currentNetWorthMinor: number
-): string {
+  currentNetWorthMinor: number,
+  hideAmounts = state.hideAmounts
+): { html: string; truncatedCount: number } {
   const summary = aggregatePeriodStats(transactions);
-  const rows = buildTransactionRows(state, transactions).slice(0, 500);
+  const allRows = buildTransactionRows(state, transactions, hideAmounts);
+  const rows = allRows.slice(0, MAX_PDF_ROWS);
+  const truncatedCount = Math.max(0, allRows.length - rows.length);
+  const hiddenVal = maskedLabel(state.currencyCode);
+
+  const fmt = (minor: number, showSign = false) =>
+    hideAmounts
+      ? hiddenVal
+      : formatMinorUnits(minor, state.currencyCode, { showSign });
 
   const catRowsHtml = summary.byCategory
     .map((item) => {
@@ -272,211 +369,534 @@ export function buildPdfHtml(
         summary.totalExpenseMinor > 0
           ? Math.round((item.amountMinor / summary.totalExpenseMinor) * 100)
           : 0;
-      return `
-        <tr>
-          <td>${escapeHtml(cat.label)}</td>
-          <td class="num">${pct}%</td>
-          <td class="num">${escapeHtml(formatMinorUnits(item.amountMinor, state.currencyCode))}</td>
-        </tr>`;
+      return `<tr>
+        <td>${escapeHtml(cat.label)}</td>
+        <td class="num">${hideAmounts ? '--' : `${pct}%`}</td>
+        <td class="num">${escapeHtml(fmt(item.amountMinor))}</td>
+      </tr>`;
     })
     .join('');
 
   const txRowsHtml = rows
-    .map(
-      (r) => `
-      <tr>
-        <td>${escapeHtml(r.date)}</td>
-        <td>${escapeHtml(r.type.toUpperCase())}</td>
+    .map((r) => {
+      const acct = r.destinationAccount
+        ? `${escapeHtml(r.account)} -&gt; ${escapeHtml(r.destinationAccount)}`
+        : escapeHtml(r.account);
+      return `<tr>
+        <td class="nowrap">${escapeHtml(r.date)}</td>
+        <td class="nowrap">${escapeHtml(r.type.toUpperCase())}</td>
         <td>${escapeHtml(r.category)}</td>
-        <td>${escapeHtml(r.account)}${r.destinationAccount ? ` → ${escapeHtml(r.destinationAccount)}` : ''}</td>
-        <td>${escapeHtml(r.note)}</td>
-        <td class="num">${escapeHtml(r.amountFormatted)}</td>
-      </tr>`
-    )
+        <td>${acct}</td>
+        <td class="note">${escapeHtml(r.note || '-')}</td>
+        <td class="num nowrap">${escapeHtml(r.amountFormatted)}</td>
+      </tr>`;
+    })
     .join('');
 
-  return `<!DOCTYPE html>
-<html>
+  const noticeParts: string[] = [];
+  if (hideAmounts) {
+    noticeParts.push('Privacy mode active: amounts are masked.');
+  }
+  if (truncatedCount > 0) {
+    noticeParts.push(
+      `Showing latest ${rows.length} of ${allRows.length} entries (${truncatedCount} older omitted for fast PDF rendering). Export CSV or Excel for the complete ledger.`
+    );
+  }
+  const noticeBanner =
+    noticeParts.length > 0
+      ? `<div class="notice">${escapeHtml(noticeParts.join(' '))}</div>`
+      : '';
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
-  * { box-sizing: border-box; }
-  body {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    color: #0A0A0A;
-    background: #FFFFFF;
+  @page {
+    size: letter;
     margin: 28px;
-    font-size: 12px;
-    line-height: 1.45;
   }
-  .header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #FFFFFF;
+    color: #0A0A0A;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  .page {
+    padding: 20px 24px;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    border-spacing: 0;
+  }
+  .header-table {
     border-bottom: 2px solid #0A0A0A;
-    padding-bottom: 12px;
-    margin-bottom: 18px;
+    margin-bottom: 14px;
   }
-  .brand { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; }
-  .meta { color: #52525B; font-size: 11px; text-align: right; }
-  .kpis {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 20px;
+  .header-table td {
+    padding: 0 0 10px 0;
+    border: none;
+    vertical-align: bottom;
   }
-  .kpi {
-    flex: 1;
+  .brand {
+    font-size: 20px;
+    font-weight: 800;
+    letter-spacing: -0.4px;
+    color: #000000;
+  }
+  .tagline {
+    font-size: 10px;
+    color: #52525B;
+    margin-top: 2px;
+  }
+  .meta {
+    text-align: right;
+    font-size: 10px;
+    color: #52525B;
+  }
+  .kpi-table {
+    margin-bottom: 14px;
+    table-layout: fixed;
+    page-break-inside: avoid;
+  }
+  .kpi-table td {
+    width: 25%;
+    padding: 0 4px 0 0;
+    border: none;
+    vertical-align: top;
+  }
+  .kpi-table td:last-child {
+    padding-right: 0;
+  }
+  .kpi-box {
     border: 1px solid #E4E4E7;
     background: #FAFAFA;
-    border-radius: 8px;
-    padding: 10px 12px;
+    padding: 8px 10px;
   }
-  .kpi-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #71717A; }
-  .kpi-val { font-size: 16px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.8px; color: #52525B; margin: 18px 0 8px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
-  th {
-    text-align: left;
-    font-size: 10px;
+  .kpi-label {
+    font-size: 9px;
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.5px;
     color: #71717A;
-    border-bottom: 1px solid #D4D4D8;
-    padding: 6px 6px;
   }
-  td {
-    padding: 6px 6px;
-    border-bottom: 1px solid #F4F4F5;
+  .kpi-val {
+    font-size: 13px;
+    font-weight: 700;
+    color: #0A0A0A;
+    margin-top: 3px;
+  }
+  .notice {
+    border: 1px solid #D4D4D8;
+    background: #F4F4F5;
+    color: #27272A;
+    font-size: 10px;
+    padding: 7px 10px;
+    margin-bottom: 12px;
+    page-break-inside: avoid;
+  }
+  h2 {
+    font-size: 10px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: #52525B;
+    margin: 14px 0 6px 0;
+    page-break-after: avoid;
+  }
+  .data-table {
+    margin-bottom: 12px;
+    table-layout: fixed;
+  }
+  .data-table thead {
+    display: table-header-group;
+  }
+  .data-table tr {
+    page-break-inside: avoid;
+  }
+  .data-table th {
+    text-align: left;
+    font-size: 9px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: #71717A;
+    border-bottom: 1px solid #A1A1AA;
+    padding: 5px 4px;
+  }
+  .data-table td {
+    padding: 5px 4px;
+    border-bottom: 1px solid #ECECEE;
     vertical-align: top;
+    word-wrap: break-word;
+    overflow-wrap: break-word;
   }
-  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .footer { margin-top: 16px; font-size: 10px; color: #71717A; }
+  .num {
+    text-align: right;
+  }
+  .nowrap {
+    white-space: nowrap;
+  }
+  .note {
+    color: #3F3F46;
+  }
+  .footer {
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid #E4E4E7;
+    font-size: 9px;
+    color: #71717A;
+  }
 </style>
 </head>
 <body>
-  <div class="header">
-    <div>
-      <div class="brand">Centsational</div>
-      <div>Offline Personal Money Ledger</div>
-    </div>
-    <div class="meta">
-      <div><strong>Period:</strong> ${escapeHtml(rangeLabel)}</div>
-      <div><strong>Generated:</strong> ${escapeHtml(new Date().toLocaleDateString())}</div>
-    </div>
-  </div>
-
-  <div class="kpis">
-    <div class="kpi">
-      <div class="kpi-label">Income</div>
-      <div class="kpi-val">${escapeHtml(formatMinorUnits(summary.totalIncomeMinor, state.currencyCode))}</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Expense</div>
-      <div class="kpi-val">${escapeHtml(formatMinorUnits(summary.totalExpenseMinor, state.currencyCode))}</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Net Cashflow</div>
-      <div class="kpi-val">${escapeHtml(formatMinorUnits(summary.netMinor, state.currencyCode, { showSign: true }))}</div>
-    </div>
-    <div class="kpi">
-      <div class="kpi-label">Net Worth</div>
-      <div class="kpi-val">${escapeHtml(formatMinorUnits(currentNetWorthMinor, state.currencyCode))}</div>
-    </div>
-  </div>
-
-  ${
-    summary.byCategory.length > 0
-      ? `<h2>Category Breakdown</h2>
-         <table>
-           <thead><tr><th>Category</th><th class="num">Share</th><th class="num">Spent</th></tr></thead>
-           <tbody>${catRowsHtml}</tbody>
-         </table>`
-      : ''
-  }
-
-  <h2>Transactions (${rows.length})</h2>
-  <table>
-    <thead>
+  <div class="page">
+    <table class="header-table">
       <tr>
-        <th>Date</th>
-        <th>Type</th>
-        <th>Category</th>
-        <th>Account</th>
-        <th>Note</th>
-        <th class="num">Amount</th>
+        <td>
+          <div class="brand">Centsational</div>
+          <div class="tagline">Offline Personal Money Ledger</div>
+        </td>
+        <td class="meta">
+          <div><strong>Period:</strong> ${escapeHtml(rangeLabel)}</div>
+          <div><strong>Generated:</strong> ${escapeHtml(new Date().toLocaleDateString())}</div>
+        </td>
       </tr>
-    </thead>
-    <tbody>
-      ${txRowsHtml || '<tr><td colspan="6">No transactions in this period.</td></tr>'}
-    </tbody>
-  </table>
+    </table>
 
-  <div class="footer">
-    Generated offline by Centsational • Zero-server local ledger • Amounts in ${escapeHtml(state.currencyCode)}
+    <table class="kpi-table">
+      <tr>
+        <td><div class="kpi-box"><div class="kpi-label">Income</div><div class="kpi-val">${escapeHtml(fmt(summary.totalIncomeMinor))}</div></div></td>
+        <td><div class="kpi-box"><div class="kpi-label">Expense</div><div class="kpi-val">${escapeHtml(fmt(summary.totalExpenseMinor))}</div></div></td>
+        <td><div class="kpi-box"><div class="kpi-label">Net Flow</div><div class="kpi-val">${escapeHtml(fmt(summary.netMinor, true))}</div></div></td>
+        <td><div class="kpi-box"><div class="kpi-label">Net Worth</div><div class="kpi-val">${escapeHtml(fmt(currentNetWorthMinor))}</div></div></td>
+      </tr>
+    </table>
+
+    ${noticeBanner}
+
+    ${
+      summary.byCategory.length > 0
+        ? `<h2>Category Breakdown</h2>
+           <table class="data-table">
+             <thead><tr><th style="width:55%">Category</th><th class="num" style="width:15%">Share</th><th class="num" style="width:30%">Spent</th></tr></thead>
+             <tbody>${catRowsHtml}</tbody>
+           </table>`
+        : ''
+    }
+
+    <h2>Transactions (${rows.length}${truncatedCount > 0 ? ` of ${allRows.length}` : ''})</h2>
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width:14%">Date</th>
+          <th style="width:12%">Type</th>
+          <th style="width:18%">Category</th>
+          <th style="width:18%">Account</th>
+          <th style="width:20%">Note</th>
+          <th class="num" style="width:18%">Amount</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${txRowsHtml || '<tr><td colspan="6">No transactions in this period.</td></tr>'}
+      </tbody>
+    </table>
+
+    <div class="footer">
+      Generated offline by Centsational &bull; Zero-server local ledger &bull; Currency: ${escapeHtml(state.currencyCode)}
+    </div>
   </div>
 </body>
 </html>`;
+
+  return { html, truncatedCount };
 }
 
-export async function exportAndShareReport(req: ExportRequest): Promise<{ fileName: string; count: number }> {
+function cleanupStaleExports(): void {
+  if (process.env.EXPO_OS === 'web') return;
+  try {
+    const cacheDir = new Directory(Paths.cache);
+    if (!cacheDir.exists) return;
+    const cutoff = Date.now() - STALE_TEMP_MS;
+    for (const entry of cacheDir.list()) {
+      if (entry instanceof File && entry.name.startsWith('centsational-')) {
+        if (entry.lastModified && entry.lastModified < cutoff) {
+          try {
+            entry.delete();
+          } catch {
+            // Best-effort cleanup only
+          }
+        }
+      }
+    }
+  } catch {
+    // Never block export on cache cleanup failure
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function verifyGeneratedFile(file: File): Promise<void> {
+  if (!file.exists || file.size <= 0) {
+    // Allow one brief tick for Android PDF file descriptor flush
+    await sleep(120);
+  }
+  if (!file.exists || file.size <= 0) {
+    throw new ExportPipelineError({
+      code: 'EXP_FILE_VERIFY',
+      userTitle: 'Export file was empty',
+      userMessage: 'We could not confirm the file saved properly. Please try again or export CSV instead.',
+      canFallbackToCsv: true,
+    });
+  }
+}
+
+function triggerWebDownload(
+  content: string | Uint8Array,
+  fileName: string,
+  mimeType: string
+): void {
+  if (typeof document === 'undefined' || typeof Blob === 'undefined') {
+    throw new ExportPipelineError({
+      code: 'EXP_SHARE_UNAVAILABLE',
+      userTitle: 'Download unavailable',
+      userMessage: 'File saving is not supported in this browser view.',
+    });
+  }
+  const part: BlobPart =
+    typeof content === 'string'
+      ? content
+      : new Uint8Array(content).buffer;
+  const blob = new Blob([part], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function exportAndShareReport(req: ExportRequest): Promise<ExportResult> {
+  const hideAmounts = req.hideAmounts ?? req.state.hideAmounts;
   const transactions = resolveExportTransactions(
     req.state.transactions,
     req.startDate,
     req.endDate
   );
   const stamp = toLocalDateKey(new Date());
-  const baseName = `centsational-${stamp}`;
+  const suffix = hideAmounts ? '-masked' : '';
+  const baseName = `centsational-${stamp}${suffix}`;
+
+  cleanupStaleExports();
 
   let fileUri = '';
   let fileName = '';
   let mimeType = 'text/csv';
   let uti = 'public.comma-separated-values-text';
+  let truncatedCount = 0;
 
   if (req.format === 'csv') {
     fileName = `${baseName}.csv`;
-    const csv = buildCsvContent(req.state, transactions);
-    const file = new File(Paths.cache, fileName);
-    file.create({ overwrite: true });
-    file.write(csv);
-    fileUri = file.uri;
     mimeType = 'text/csv';
     uti = 'public.comma-separated-values-text';
+    const csv = buildCsvContent(req.state, transactions, hideAmounts);
+
+    if (process.env.EXPO_OS === 'web') {
+      triggerWebDownload(csv, fileName, mimeType);
+      return {
+        fileName,
+        fileUri: '',
+        count: transactions.length,
+        truncatedCount: 0,
+        masked: hideAmounts,
+        shared: true,
+      };
+    }
+
+    try {
+      const file = new File(Paths.cache, fileName);
+      file.create({ overwrite: true });
+      await file.write(csv);
+      await verifyGeneratedFile(file);
+      fileUri = file.uri;
+    } catch (err) {
+      if (err instanceof ExportPipelineError) throw err;
+      throw new ExportPipelineError({
+        code: 'EXP_FILE_WRITE',
+        userTitle: 'Could not save CSV',
+        userMessage: 'Your device storage may be full or temporarily unavailable. Please try again.',
+        cause: err,
+      });
+    }
   } else if (req.format === 'xlsx') {
     fileName = `${baseName}.xlsx`;
+    mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    uti = 'org.openxmlformats.spreadsheetml.sheet';
+
     const bytes = buildXlsxBytes(
       req.state,
       transactions,
       req.rangeLabel,
-      req.currentNetWorthMinor
+      req.currentNetWorthMinor,
+      hideAmounts
     );
-    const file = new File(Paths.cache, fileName);
-    file.create({ overwrite: true });
-    file.write(bytes);
-    fileUri = file.uri;
-    mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-    uti = 'org.openxmlformats.spreadsheetml.sheet';
+
+    if (process.env.EXPO_OS === 'web') {
+      triggerWebDownload(bytes, fileName, mimeType);
+      return {
+        fileName,
+        fileUri: '',
+        count: transactions.length,
+        truncatedCount: 0,
+        masked: hideAmounts,
+        shared: true,
+      };
+    }
+
+    try {
+      const file = new File(Paths.cache, fileName);
+      file.create({ overwrite: true });
+      await file.write(bytes);
+      await verifyGeneratedFile(file);
+      fileUri = file.uri;
+    } catch (err) {
+      if (err instanceof ExportPipelineError) throw err;
+      throw new ExportPipelineError({
+        code: 'EXP_FILE_WRITE',
+        userTitle: 'Could not save Excel file',
+        userMessage: 'Try exporting CSV instead — it works everywhere and uses less memory.',
+        canFallbackToCsv: true,
+        cause: err,
+      });
+    }
   } else {
     fileName = `${baseName}.pdf`;
-    const html = buildPdfHtml(
+    mimeType = 'application/pdf';
+    uti = 'com.adobe.pdf';
+
+    const pdfDoc = buildPdfHtml(
       req.state,
       transactions,
       req.rangeLabel,
-      req.currentNetWorthMinor
+      req.currentNetWorthMinor,
+      hideAmounts
     );
-    const printed = await Print.printToFileAsync({ html });
-    fileUri = printed.uri;
-    mimeType = 'application/pdf';
-    uti = 'com.adobe.pdf';
+    truncatedCount = pdfDoc.truncatedCount;
+
+    if (process.env.EXPO_OS === 'web') {
+      try {
+        await Print.printAsync({ html: pdfDoc.html });
+        return {
+          fileName,
+          fileUri: '',
+          count: transactions.length,
+          truncatedCount,
+          masked: hideAmounts,
+          shared: true,
+          printedViaWeb: true,
+        };
+      } catch (err) {
+        throw new ExportPipelineError({
+          code: 'EXP_PDF_RENDER',
+          userTitle: 'Could not open print preview',
+          userMessage: 'Your browser blocked the print view. Try exporting CSV instead.',
+          canFallbackToCsv: true,
+          cause: err,
+        });
+      }
+    }
+
+    let rawTempFile: File | null = null;
+    try {
+      const printed = await Print.printToFileAsync({
+        html: pdfDoc.html,
+        width: PDF_PAGE_WIDTH,
+        height: PDF_PAGE_HEIGHT,
+        base64: false,
+      });
+
+      if (!printed || !printed.uri) {
+        throw new ExportPipelineError({
+          code: 'EXP_PDF_RENDER',
+          userTitle: 'PDF could not be created',
+          userMessage: 'The PDF renderer did not return a file. Try again or export CSV instead.',
+          canFallbackToCsv: true,
+        });
+      }
+
+      rawTempFile = new File(printed.uri);
+      await verifyGeneratedFile(rawTempFile);
+
+      // Copy from cache/Print/<uuid>.pdf to a clean filename in Paths.cache
+      const targetFile = new File(Paths.cache, fileName);
+      await rawTempFile.copy(targetFile, { overwrite: true });
+      await verifyGeneratedFile(targetFile);
+      fileUri = targetFile.uri;
+    } catch (err) {
+      if (err instanceof ExportPipelineError) throw err;
+      throw new ExportPipelineError({
+        code: 'EXP_PDF_RENDER',
+        userTitle: 'PDF export ran into a snag',
+        userMessage:
+          'Some devices pause PDF printing when memory is low. Retry or export CSV instead.',
+        canFallbackToCsv: true,
+        cause: err,
+      });
+    } finally {
+      // Remove raw random-UUID temp file generated by expo-print
+      if (rawTempFile && rawTempFile.exists && rawTempFile.uri !== fileUri) {
+        try {
+          rawTempFile.delete();
+        } catch {
+          // Best-effort cleanup
+        }
+      }
+    }
   }
 
-  const canShare = await Sharing.isAvailableAsync();
-  if (canShare) {
+  let shared = false;
+  try {
+    const canShare = await Sharing.isAvailableAsync();
+    if (!canShare) {
+      throw new ExportPipelineError({
+        code: 'EXP_SHARE_UNAVAILABLE',
+        userTitle: 'Share sheet unavailable',
+        userMessage: 'This device cannot open a share sheet right now. Try again in a moment.',
+        canFallbackToCsv: req.format !== 'csv',
+      });
+    }
     await Sharing.shareAsync(fileUri, {
       mimeType,
       UTI: uti,
       dialogTitle: `Share ${fileName}`,
     });
+    shared = true;
+  } catch (err) {
+    if (err instanceof ExportPipelineError) throw err;
+    throw new ExportPipelineError({
+      code: 'EXP_SHARE_FAILED',
+      userTitle: 'Could not open share menu',
+      userMessage: 'Your file was created, but sharing was interrupted. Please tap Retry.',
+      canFallbackToCsv: req.format !== 'csv',
+      cause: err,
+    });
   }
 
-  return { fileName, count: transactions.length };
+  return {
+    fileName,
+    fileUri,
+    count: transactions.length,
+    truncatedCount,
+    masked: hideAmounts,
+    shared,
+  };
 }

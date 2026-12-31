@@ -1,9 +1,21 @@
+import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import { Download, FileSpreadsheet, FileText, Table2, X } from 'lucide-react-native';
+import {
+  AlertCircle,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  EyeOff,
+  FileSpreadsheet,
+  FileText,
+  Table2,
+  X,
+} from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -22,7 +34,11 @@ import {
   parseLocalDateKey,
   startOfDay,
 } from '@/utils/analytics';
-import { exportAndShareReport, type ExportFormat } from '@/utils/export';
+import {
+  exportAndShareReport,
+  ExportPipelineError,
+  type ExportFormat,
+} from '@/utils/export';
 
 export interface ExportInitialRange {
   startDate: Date;
@@ -37,6 +53,13 @@ interface ExportSheetProps {
 }
 
 type RangePreset = 'current' | 'month' | 'last30' | 'year' | 'all' | 'custom';
+
+interface InlineExportError {
+  title: string;
+  message: string;
+  code: string;
+  canFallbackToCsv: boolean;
+}
 
 const FORMAT_OPTIONS: {
   id: ExportFormat;
@@ -76,6 +99,10 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
   });
   const [customEnd, setCustomEnd] = useState(() => toLocalDateKey(new Date()));
   const [exporting, setExporting] = useState(false);
+  const [errorState, setErrorState] = useState<InlineExportError | null>(null);
+  const [showCode, setShowCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [successNote, setSuccessNote] = useState<string | null>(null);
 
   const effectivePreset: RangePreset =
     preset === 'current' && !initialRange ? 'all' : preset;
@@ -147,29 +174,73 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
     return base;
   }, [initialRange]);
 
-  const handleExport = async () => {
+  const runExport = async (overrideFormat?: ExportFormat) => {
+    const targetFormat = overrideFormat ?? format;
+    if (overrideFormat) {
+      setFormat(overrideFormat);
+    }
     if (exporting) return;
+    setErrorState(null);
+    setSuccessNote(null);
+    setShowCode(false);
+    setCopiedCode(false);
     setExporting(true);
     try {
       const res = await exportAndShareReport({
         state,
-        format,
+        format: targetFormat,
         startDate: resolvedRange.startDate,
         endDate: resolvedRange.endDate,
         rangeLabel: resolvedRange.label,
         currentNetWorthMinor: totalBalanceMinor,
+        hideAmounts: state.hideAmounts,
       });
       if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      onClose();
-      if (res.count === 0) {
-        Alert.alert('Exported', `${res.fileName} created (0 transactions in range).`);
+      if (res.truncatedCount > 0) {
+        setSuccessNote(
+          `${res.fileName} ready (latest ${res.count - res.truncatedCount} of ${res.count} entries). Export CSV for all.`
+        );
+      } else if (res.printedViaWeb) {
+        setSuccessNote('Opened browser print view for your PDF report.');
+      } else if (res.count === 0) {
+        setSuccessNote(`${res.fileName} ready (0 entries in range).`);
+      } else {
+        onClose();
       }
-    } catch {
-      Alert.alert('Export failed', 'Could not generate or share the export file.');
+    } catch (err) {
+      if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+      }
+      if (err instanceof ExportPipelineError) {
+        setErrorState({
+          title: err.userTitle,
+          message: err.userMessage,
+          code: err.code,
+          canFallbackToCsv: err.canFallbackToCsv,
+        });
+      } else {
+        setErrorState({
+          title: 'Could not prepare export',
+          message: 'Something interrupted the file export. Please try again or use CSV.',
+          code: 'EXP_UNKNOWN',
+          canFallbackToCsv: targetFormat !== 'csv',
+        });
+      }
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleCopySupportCode = async () => {
+    if (!errorState) return;
+    try {
+      await Clipboard.setStringAsync(`${errorState.code}-${format.toUpperCase()}`);
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // Ignore clipboard unavailability quietly
     }
   };
 
@@ -185,7 +256,12 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
             <Text style={styles.title}>Export Ledger</Text>
             <Text style={styles.subtitle}>100% offline • zero paywalls</Text>
           </View>
-          <TactilePressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+          <TactilePressable
+            onPress={onClose}
+            style={styles.closeBtn}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Close export sheet">
             <X size={18} color={colors.text} strokeWidth={2.2} />
           </TactilePressable>
         </View>
@@ -194,6 +270,92 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
           contentContainerStyle={styles.body}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
+          {state.hideAmounts && (
+            <View style={styles.maskedNotice}>
+              <EyeOff size={15} color={colors.text} strokeWidth={2} />
+              <Text style={styles.maskedNoticeText}>
+                Hide Amounts is ON — exported numbers will be masked for privacy.
+              </Text>
+            </View>
+          )}
+
+          {errorState && (
+            <View style={styles.errorCard}>
+              <View style={styles.errorHeader}>
+                <AlertCircle size={18} color={colors.danger} strokeWidth={2.2} />
+                <Text style={styles.errorTitle}>{errorState.title}</Text>
+              </View>
+              <Text style={styles.errorBody}>{errorState.message}</Text>
+
+              <View style={styles.errorActions}>
+                <TactilePressable
+                  onPress={() => runExport()}
+                  style={styles.errorPrimaryBtn}
+                  haptic="light">
+                  <Text style={styles.errorPrimaryText}>Retry</Text>
+                </TactilePressable>
+
+                {errorState.canFallbackToCsv && (
+                  <TactilePressable
+                    onPress={() => runExport('csv')}
+                    style={styles.errorSecondaryBtn}
+                    haptic="selection">
+                    <Text style={styles.errorSecondaryText}>Export CSV instead</Text>
+                  </TactilePressable>
+                )}
+
+                <TactilePressable
+                  onPress={() => setErrorState(null)}
+                  style={styles.errorDismissBtn}
+                  haptic="selection">
+                  <Text style={styles.errorDismissText}>Dismiss</Text>
+                </TactilePressable>
+              </View>
+
+              <TactilePressable
+                haptic="none"
+                onPress={() => setShowCode((v) => !v)}
+                style={styles.detailToggle}>
+                <Text style={styles.detailToggleText}>
+                  {showCode ? 'Hide support code' : 'Details'}
+                </Text>
+                {showCode ? (
+                  <ChevronUp size={14} color={colors.textMuted} />
+                ) : (
+                  <ChevronDown size={14} color={colors.textMuted} />
+                )}
+              </TactilePressable>
+
+              {showCode && (
+                <View style={styles.codeRow}>
+                  <Text style={styles.codeText} selectable>
+                    {errorState.code}-{format.toUpperCase()}
+                  </Text>
+                  <TactilePressable
+                    haptic="selection"
+                    onPress={handleCopySupportCode}
+                    style={styles.copyBtn}>
+                    {copiedCode ? (
+                      <Check size={13} color={colors.positive} strokeWidth={2.4} />
+                    ) : (
+                      <Copy size={13} color={colors.text} strokeWidth={2} />
+                    )}
+                    <Text style={styles.copyBtnText}>
+                      {copiedCode ? 'Copied' : 'Copy support code'}
+                    </Text>
+                  </TactilePressable>
+                </View>
+              )}
+            </View>
+          )}
+
+          {successNote && (
+            <View style={styles.successCard}>
+              <Check size={16} color={colors.positive} strokeWidth={2.4} />
+              <Text style={styles.successText}>{successNote}</Text>
+            </View>
+          )}
+
           <View style={styles.section}>
             <Text style={styles.eyebrow}>DATE RANGE</Text>
             <View style={styles.pillWrap}>
@@ -251,7 +413,10 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
                   <TactilePressable
                     key={opt.id}
                     haptic="selection"
-                    onPress={() => setFormat(opt.id)}
+                    onPress={() => {
+                      setFormat(opt.id);
+                      setErrorState(null);
+                    }}
                     style={[styles.formatCard, active && styles.formatCardActive]}>
                     <View style={[styles.iconBox, active && styles.iconBoxActive]}>
                       <Icon
@@ -275,13 +440,14 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
             <Text style={styles.previewLabel}>READY TO EXPORT</Text>
             <Text style={styles.previewValue}>
               {txCount} {txCount === 1 ? 'transaction' : 'transactions'} • {resolvedRange.label}
+              {state.hideAmounts ? ' • Masked' : ''}
             </Text>
           </View>
         </ScrollView>
 
         <View style={styles.footer}>
           <TactilePressable
-            onPress={handleExport}
+            onPress={() => runExport()}
             disabled={exporting}
             style={[styles.exportBtn, exporting && { opacity: 0.6 }]}>
             {exporting ? (
@@ -324,8 +490,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   closeBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
     borderWidth: 1,
@@ -335,7 +501,151 @@ const styles = StyleSheet.create({
   },
   body: {
     padding: spacing.lg,
-    gap: spacing.xl,
+    gap: spacing.lg,
+  },
+  maskedNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    borderCurve: 'continuous',
+    padding: spacing.md,
+  },
+  maskedNoticeText: {
+    flex: 1,
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
+  errorCard: {
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.danger,
+    borderRadius: radius.lg,
+    borderCurve: 'continuous',
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  errorHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  errorTitle: {
+    fontFamily: fontFamily.bold,
+    fontSize: 14,
+    color: colors.text,
+  },
+  errorBody: {
+    fontFamily: fontFamily.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.textSecondary,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    marginTop: 2,
+  },
+  errorPrimaryBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorPrimaryText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
+    color: colors.invertedText,
+  },
+  errorSecondaryBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorSecondaryText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.text,
+  },
+  errorDismissBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  errorDismissText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  detailToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 32,
+    alignSelf: 'flex-start',
+  },
+  detailToggleText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+  codeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+  },
+  codeText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  copyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 36,
+    paddingHorizontal: spacing.sm,
+  },
+  copyBtnText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 11,
+    color: colors.text,
+  },
+  successCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.positiveBg,
+    borderWidth: 1,
+    borderColor: colors.positive,
+    borderRadius: radius.md,
+    padding: spacing.md,
+  },
+  successText: {
+    flex: 1,
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.text,
   },
   section: {
     gap: spacing.sm,
@@ -350,7 +660,7 @@ const styles = StyleSheet.create({
     gap: spacing.sm,
   },
   rangePill: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
@@ -410,14 +720,15 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     borderCurve: 'continuous',
     padding: spacing.md,
+    minHeight: 64,
   },
   formatCardActive: {
     borderColor: colors.borderActive,
     backgroundColor: colors.cardElevated,
   },
   iconBox: {
-    width: 38,
-    height: 38,
+    width: 40,
+    height: 40,
     borderRadius: radius.md,
     backgroundColor: colors.black,
     borderWidth: 1,
