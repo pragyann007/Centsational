@@ -1,0 +1,638 @@
+import * as Haptics from 'expo-haptics';
+import { Image } from 'expo-image';
+import { Bell, BellOff, Eye, EyeOff, RotateCcw, Zap } from 'lucide-react-native';
+import React, { useMemo } from 'react';
+import {
+  ScrollView,
+  SectionList,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { CategoryIcon, WalletIcon } from '@/components/category-icon';
+import { useQuickAdd } from '@/components/quick-add-sheet';
+import { TactilePressable } from '@/components/tactile-pressable';
+import { TransactionRow } from '@/components/transaction-row';
+import { useAppStore } from '@/store/app-store';
+import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import type { QuickFavorite, Transaction } from '@/types/finance';
+import { formatMinorUnits } from '@/utils/money';
+
+function getGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Morning, boss';
+  if (hour < 17) return 'Afternoon vibes';
+  return 'Evening check-in';
+}
+
+function getDaySectionTitle(isoDate: string): string {
+  const d = new Date(isoDate);
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfTarget = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfTarget) / (1000 * 60 * 60 * 24));
+
+  if (diffDays === 0) return 'Today';
+  if (diffDays === 1) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+interface TransactionSection {
+  title: string;
+  data: Transaction[];
+}
+
+export function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const {
+    state,
+    lastDeletedTransaction,
+    totalBalanceMinor,
+    todaySpentMinor,
+    monthSpentMinor,
+    toggleHideAmounts,
+    toggleReminders,
+    addTransaction,
+    deleteTransaction,
+    undoDeleteTransaction,
+  } = useAppStore();
+  const { openQuickAdd } = useQuickAdd();
+
+  const walletNameMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const w of state.wallets) {
+      map[w.id] = w.name;
+    }
+    return map;
+  }, [state.wallets]);
+
+  const sections = useMemo<TransactionSection[]>(() => {
+    const groups = new Map<string, Transaction[]>();
+    for (const tx of state.transactions) {
+      const label = getDaySectionTitle(tx.createdAt);
+      const list = groups.get(label);
+      if (list) {
+        list.push(tx);
+      } else {
+        groups.set(label, [tx]);
+      }
+    }
+    return Array.from(groups.entries()).map(([title, data]) => ({ title, data }));
+  }, [state.transactions]);
+
+  const budgetLeftMinor = Math.max(0, state.monthlyBudgetMinor - monthSpentMinor);
+  const budgetRatio =
+    state.monthlyBudgetMinor > 0
+      ? Math.min(1, monthSpentMinor / state.monthlyBudgetMinor)
+      : 0;
+  const isOverBudget =
+    state.monthlyBudgetMinor > 0 && monthSpentMinor > state.monthlyBudgetMinor;
+  const isNearBudget =
+    state.monthlyBudgetMinor > 0 && budgetRatio >= 0.8 && !isOverBudget;
+
+  const handleQuickFavorite = (fav: QuickFavorite) => {
+    const defaultWallet = state.wallets[0]?.id ?? 'wal-cash';
+    if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+    addTransaction({
+      type: 'expense',
+      amountMinor: fav.amountMinor,
+      categoryId: fav.categoryId,
+      walletId: fav.walletId ?? defaultWallet,
+      note: 'Quick tap',
+    });
+  };
+
+  const renderHeader = () => (
+    <View style={styles.headerContent}>
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.brandRow}>
+          <Image
+            source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+            style={styles.brandIcon}
+            contentFit="contain"
+          />
+          <View>
+            <Text style={styles.brandName}>Centsational</Text>
+            <Text style={styles.greetingText}>{getGreeting()}</Text>
+          </View>
+        </View>
+
+        <View style={styles.topActions}>
+          <TactilePressable
+            onPress={toggleHideAmounts}
+            hitSlop={8}
+            accessibilityLabel={state.hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            style={styles.iconBtn}>
+            {state.hideAmounts ? (
+              <EyeOff size={18} color={colors.text} strokeWidth={2} />
+            ) : (
+              <Eye size={18} color={colors.text} strokeWidth={2} />
+            )}
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={toggleReminders}
+            hitSlop={8}
+            accessibilityLabel={state.remindersEnabled ? 'Mute reminders' : 'Enable reminders'}
+            style={styles.iconBtn}>
+            {state.remindersEnabled ? (
+              <Bell size={18} color={colors.text} strokeWidth={2} />
+            ) : (
+              <BellOff size={18} color={colors.textMuted} strokeWidth={2} />
+            )}
+          </TactilePressable>
+        </View>
+      </View>
+
+      {/* Hero Balance Card */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroTopRow}>
+          <Text style={styles.heroLabel}>TOTAL STASH</Text>
+          <View style={styles.offlinePill}>
+            <Text style={styles.offlinePillText}>OFFLINE</Text>
+          </View>
+        </View>
+
+        <Text style={styles.heroBalance} selectable>
+          {formatMinorUnits(totalBalanceMinor, state.currencyCode, {
+            hidden: state.hideAmounts,
+          })}
+        </Text>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.walletPillsRow}>
+          {state.wallets.map((wallet) => (
+            <View key={wallet.id} style={styles.walletChip}>
+              <WalletIcon type={wallet.type} size={13} color={colors.textMuted} />
+              <Text style={styles.walletChipName}>{wallet.name}</Text>
+              <Text style={styles.walletChipAmount} selectable>
+                {formatMinorUnits(wallet.balanceMinor, state.currencyCode, {
+                  hidden: state.hideAmounts,
+                  omitDecimalsIfZero: true,
+                })}
+              </Text>
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+
+      {/* Today's Vibe / Mini Budget Strip */}
+      <View style={styles.vibeCard}>
+        <View style={styles.vibeRow}>
+          <View style={styles.vibeCol}>
+            <Text style={styles.vibeLabel}>Spent today</Text>
+            <Text style={styles.vibeValue} selectable>
+              {formatMinorUnits(todaySpentMinor, state.currencyCode, {
+                hidden: state.hideAmounts,
+                omitDecimalsIfZero: true,
+              })}
+            </Text>
+          </View>
+
+          <View style={[styles.vibeCol, styles.vibeColRight]}>
+            <Text style={styles.vibeLabel}>
+              {isOverBudget ? 'Over monthly limit' : 'Monthly budget left'}
+            </Text>
+            <Text
+              style={[
+                styles.vibeValue,
+                isOverBudget && { color: colors.danger },
+                isNearBudget && { color: colors.warning },
+              ]}
+              selectable>
+              {formatMinorUnits(budgetLeftMinor, state.currencyCode, {
+                hidden: state.hideAmounts,
+                omitDecimalsIfZero: true,
+              })}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.progressTrack}>
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${Math.round(budgetRatio * 100)}%` },
+              isNearBudget && { backgroundColor: colors.warning },
+              isOverBudget && { backgroundColor: colors.danger },
+            ]}
+          />
+        </View>
+      </View>
+
+      {/* Quick Favorites Row */}
+      <View style={styles.sectionBlock}>
+        <View style={styles.sectionHeaderRow}>
+          <View style={styles.sectionTitleRow}>
+            <Zap size={14} color={colors.text} strokeWidth={2.4} />
+            <Text style={styles.sectionHeading}>QUICK TAP</Text>
+          </View>
+          <Text style={styles.sectionHint}>One-tap log</Text>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.favoritesStrip}>
+          {state.favorites.map((fav) => (
+            <TactilePressable
+              key={fav.id}
+              haptic="medium"
+              onPress={() => handleQuickFavorite(fav)}
+              onLongPress={() =>
+                openQuickAdd({
+                  type: 'expense',
+                  categoryId: fav.categoryId,
+                  amountMinor: fav.amountMinor,
+                  note: fav.label,
+                })
+              }
+              style={styles.favChip}>
+              <CategoryIcon categoryId={fav.categoryId} size={15} color={colors.text} />
+              <Text style={styles.favLabel}>{fav.label}</Text>
+              <Text style={styles.favAmount}>
+                {formatMinorUnits(fav.amountMinor, state.currencyCode, {
+                  hidden: state.hideAmounts,
+                  omitDecimalsIfZero: true,
+                })}
+              </Text>
+            </TactilePressable>
+          ))}
+        </ScrollView>
+      </View>
+
+      <View style={styles.feedHeader}>
+        <Text style={styles.sectionHeading}>RECENT MOVES</Text>
+        {state.transactions.length > 0 && (
+          <Text style={styles.sectionHint}>Swipe left to delete • Tap to edit</Text>
+        )}
+      </View>
+    </View>
+  );
+
+  const renderEmpty = () => (
+    <View style={styles.emptyCard}>
+      <Image
+        source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+        style={styles.emptyLogo}
+        contentFit="contain"
+      />
+      <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+      <Text style={styles.emptyBody}>
+        Tap the big <Text style={styles.emptyBold}>+</Text> below or hit a quick-tap chip above to
+        drop your first spend.
+      </Text>
+      <TactilePressable
+        onPress={() => openQuickAdd()}
+        style={styles.emptyCta}
+        haptic="light">
+        <Text style={styles.emptyCtaText}>Log a spend</Text>
+      </TactilePressable>
+    </View>
+  );
+
+  return (
+    <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
+      <SectionList
+        sections={sections}
+        keyExtractor={(item) => item.id}
+        ListHeaderComponent={renderHeader}
+        ListEmptyComponent={renderEmpty}
+        renderSectionHeader={({ section }) => (
+          <Text style={styles.dayHeader}>{section.title}</Text>
+        )}
+        renderItem={({ item }) => (
+          <View style={styles.rowWrap}>
+            <TransactionRow
+              transaction={item}
+              currencyCode={state.currencyCode}
+              walletName={walletNameMap[item.walletId] ?? 'Wallet'}
+              hideAmounts={state.hideAmounts}
+              onEdit={(tx) => openQuickAdd({ editingTransaction: tx })}
+              onDelete={deleteTransaction}
+            />
+          </View>
+        )}
+        stickySectionHeadersEnabled={false}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={styles.listContent}
+      />
+
+      {lastDeletedTransaction && (
+        <View style={styles.undoToast}>
+          <Text style={styles.undoText}>Entry removed</Text>
+          <TactilePressable
+            onPress={undoDeleteTransaction}
+            haptic="selection"
+            style={styles.undoBtn}>
+            <RotateCcw size={14} color={colors.invertedText} strokeWidth={2.4} />
+            <Text style={styles.undoBtnText}>Undo</Text>
+          </TactilePressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: colors.black,
+  },
+  listContent: {
+    paddingHorizontal: spacing.lg,
+    paddingBottom: spacing.xxxl,
+  },
+  headerContent: {
+    gap: spacing.lg,
+    marginBottom: spacing.sm,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  brandIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: radius.sm,
+  },
+  brandName: {
+    fontFamily: fontFamily.bold,
+    fontSize: 16,
+    color: colors.text,
+    letterSpacing: -0.3,
+  },
+  greetingText: {
+    fontFamily: fontFamily.regular,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  topActions: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+  },
+  iconBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  heroLabel: {
+    ...typography.micro,
+    letterSpacing: 1,
+  },
+  offlinePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  offlinePillText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 10,
+    letterSpacing: 0.6,
+    color: colors.textMuted,
+  },
+  heroBalance: {
+    ...typography.amountHero,
+  },
+  walletPillsRow: {
+    gap: spacing.sm,
+  },
+  walletChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.pill,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  walletChipName: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  walletChipAmount: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    color: colors.text,
+  },
+  vibeCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.lg,
+    borderCurve: 'continuous',
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  vibeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: spacing.md,
+  },
+  vibeCol: {
+    gap: 2,
+  },
+  vibeColRight: {
+    alignItems: 'flex-end',
+  },
+  vibeLabel: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  vibeValue: {
+    ...typography.amountMd,
+  },
+  progressTrack: {
+    height: 6,
+    borderRadius: radius.pill,
+    backgroundColor: colors.border,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: radius.pill,
+    backgroundColor: colors.text,
+  },
+  sectionBlock: {
+    gap: spacing.sm,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sectionHeading: {
+    ...typography.micro,
+    letterSpacing: 0.9,
+  },
+  sectionHint: {
+    fontFamily: fontFamily.regular,
+    fontSize: 11,
+    color: colors.textSubtle,
+  },
+  favoritesStrip: {
+    gap: spacing.sm,
+  },
+  favChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+  },
+  favLabel: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 13,
+    color: colors.text,
+  },
+  favAmount: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    color: colors.textMuted,
+  },
+  feedHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: spacing.xs,
+  },
+  dayHeader: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 13,
+    color: colors.textMuted,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  rowWrap: {
+    marginBottom: spacing.sm,
+  },
+  emptyCard: {
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    padding: spacing.xl,
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.md,
+  },
+  emptyLogo: {
+    width: 48,
+    height: 48,
+    marginBottom: spacing.xs,
+    opacity: 0.9,
+  },
+  emptyTitle: {
+    ...typography.h3,
+  },
+  emptyBody: {
+    ...typography.body,
+    color: colors.textMuted,
+    textAlign: 'center',
+  },
+  emptyBold: {
+    fontFamily: fontFamily.bold,
+    color: colors.text,
+  },
+  emptyCta: {
+    marginTop: spacing.sm,
+    minHeight: 44,
+    paddingHorizontal: spacing.xl,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyCtaText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 14,
+    color: colors.invertedText,
+  },
+  undoToast: {
+    position: 'absolute',
+    left: spacing.lg,
+    right: spacing.lg,
+    bottom: spacing.md,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.pill,
+    paddingVertical: spacing.sm,
+    paddingLeft: spacing.lg,
+    paddingRight: spacing.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+  },
+  undoText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 14,
+    color: colors.text,
+  },
+  undoBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+  },
+  undoBtnText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
+    color: colors.invertedText,
+  },
+});
