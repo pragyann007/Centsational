@@ -99,7 +99,7 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
           <View style={styles.card}>
             <View style={styles.cardHead}>
               <ShieldCheck size={18} color={colors.positive} strokeWidth={2.2} />
-              <Text style={styles.cardTitle}>100% Offline • Zero Servers</Text>
+              <Text style={styles.cardTitle}>Centsational: Money Tracker App</Text>
             </View>
             <Text style={styles.cardBody}>
               Your transactions, wallets, budgets, and receipt photos never leave this phone.

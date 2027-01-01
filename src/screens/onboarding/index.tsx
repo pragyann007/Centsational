@@ -208,9 +208,9 @@ export function OnboardingScreen() {
 
             <View style={styles.stepOneCopy}>
               <View style={styles.badgePill}>
-                <Text style={styles.badgeText}>100% OFFLINE • ZERO SERVERS</Text>
+                <Text style={styles.badgeText}>Centsational: Money Tracker App</Text>
               </View>
-              <Text style={styles.heroHeadline}>Make sense of your cents</Text>
+              <Text style={styles.heroHeadline}>Make sense of your cents ! </Text>
               <Text style={styles.heroSubtext}>
                 Every cent accounted for.
               </Text>

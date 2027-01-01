@@ -257,7 +257,7 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
         <View style={styles.header}>
           <View>
             <Text style={styles.title}>Export Ledger</Text>
-            <Text style={styles.subtitle}>100% offline • zero paywalls</Text>
+            <Text style={styles.subtitle}>Centsational: Money Tracker App</Text>
           </View>
           <TactilePressable
             onPress={onClose}
