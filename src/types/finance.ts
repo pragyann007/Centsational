@@ -152,6 +152,7 @@ export interface HabitState {
 export interface PersistedAppState {
   schemaVersion: number;
   hasCompletedOnboarding: boolean;
+  hasSeenAppTour: boolean;
   currencyCode: CurrencyCode;
   wallets: Wallet[];
   transactions: Transaction[];

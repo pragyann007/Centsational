@@ -1,5 +1,7 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import {
+  Bell,
   CalendarClock,
   Check,
   ChevronRight,
@@ -7,8 +9,10 @@ import {
   Eye,
   EyeOff,
   FolderCog,
+  HelpCircle,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
@@ -31,17 +35,20 @@ import { ExportSheet } from '@/components/export-sheet';
 import { RecurringSheet } from '@/components/recurring-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TrashBinSheet } from '@/components/trash-bin-sheet';
+import { TrustHelpSheet } from '@/components/trust-help-sheet';
 import { WALLET_TEMPLATES } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
 import { colors, fontFamily, radius, spacing, typography } from '@/theme';
 import type { Wallet, WalletType } from '@/types/finance';
 import { CURRENCIES, formatMinorUnits, parseMajorToMinor } from '@/utils/money';
+import { syncSmartDailyReminder } from '@/utils/reminders';
 
 export function MoreScreen() {
   const insets = useSafeAreaInsets();
   const {
     state,
     toggleHideAmounts,
+    toggleReminders,
     setCurrency,
     addWallet,
     addLendBorrow,
@@ -68,6 +75,7 @@ export function MoreScreen() {
   const [trashOpen, setTrashOpen] = useState(false);
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [trustHelpOpen, setTrustHelpOpen] = useState(false);
 
   const { assets, liabilities } = useMemo(() => {
     const assetList: Wallet[] = [];
@@ -162,9 +170,17 @@ export function MoreScreen() {
       ]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
-      <View>
-        <Text style={styles.title}>More</Text>
-        <Text style={styles.subtitle}>Accounts, IOUs, categories &amp; local backup</Text>
+      <View style={styles.brandHeader}>
+        <Image
+          source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+          style={styles.brandHeaderIcon}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+        />
+        <View>
+          <Text style={styles.title}>More</Text>
+          <Text style={styles.subtitle}>Accounts, IOUs, categories &amp; local backup</Text>
+        </View>
       </View>
 
       {/* Accounts (Assets + Liabilities) */}
@@ -442,6 +458,31 @@ export function MoreScreen() {
             />
           </View>
 
+          <View style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <Bell size={18} color={colors.text} strokeWidth={2} />
+              <View>
+                <Text style={styles.rowTitle}>Smart Daily Reminder</Text>
+                <Text style={styles.rowSub}>Skips days you already logged</Text>
+              </View>
+            </View>
+            <Switch
+              value={state.remindersEnabled}
+              onValueChange={(next) => {
+                toggleReminders();
+                if (next) {
+                  syncSmartDailyReminder({
+                    enabled: true,
+                    hasLoggedToday: false,
+                    requestPermission: true,
+                  }).catch(() => {});
+                }
+              }}
+              trackColor={{ false: colors.borderStrong, true: colors.invertedBg }}
+              thumbColor={state.remindersEnabled ? colors.invertedText : colors.text}
+            />
+          </View>
+
           <TactilePressable
             onPress={() => setRecurringOpen(true)}
             style={[styles.rowItem, styles.rowDivider]}>
@@ -503,6 +544,29 @@ export function MoreScreen() {
           </TactilePressable>
 
           <TactilePressable
+            onPress={() => router.push('/guide')}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <HelpCircle size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>How Centsational Works</Text>
+            </View>
+            <View style={styles.rowLeft}>
+              <Text style={styles.rowSub}>Replay Tour</Text>
+              <ChevronRight size={17} color={colors.textMuted} />
+            </View>
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={() => setTrustHelpOpen(true)}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <ShieldCheck size={18} color={colors.positive} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Trust, Privacy &amp; Help</Text>
+            </View>
+            <ChevronRight size={17} color={colors.textMuted} />
+          </TactilePressable>
+
+          <TactilePressable
             onPress={handleReset}
             style={[styles.rowItem, styles.rowDivider]}>
             <View style={styles.rowLeft}>
@@ -537,6 +601,11 @@ export function MoreScreen() {
         visible={exportOpen}
         onClose={() => setExportOpen(false)}
       />
+
+      <TrustHelpSheet
+        visible={trustHelpOpen}
+        onClose={() => setTrustHelpOpen(false)}
+      />
     </ScrollView>
   );
 }
@@ -555,6 +624,15 @@ const styles = StyleSheet.create({
   },
   title: {
     ...typography.h1,
+  },
+  brandHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  brandHeaderIcon: {
+    width: 36,
+    height: 22,
   },
   subtitle: {
     ...typography.caption,

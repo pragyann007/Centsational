@@ -29,10 +29,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { CategoryPickerDialog } from '@/components/category-picker-dialog';
+import { useFriendlyError } from '@/components/friendly-error';
 import { Numpad } from '@/components/numpad';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { REACTIONS } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
+import { persistReceiptImage } from '@/utils/receipts';
 import { colors, fontFamily, radius, spacing } from '@/theme';
 import type {
   CategoryId,
@@ -84,6 +86,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
     duplicateTransaction,
     addFavorite,
   } = useAppStore();
+  const { showFriendlyError } = useFriendlyError();
 
   const [visible, setVisible] = useState(false);
   const [editingTx, setEditingTx] = useState<Transaction | undefined>(undefined);
@@ -209,14 +212,20 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
     try {
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
-        quality: 0.7,
+        quality: 0.55,
+        exif: false,
         allowsEditing: false,
       });
       if (!result.canceled && result.assets[0]?.uri) {
-        setReceiptUri(result.assets[0].uri);
+        const storedUri = persistReceiptImage(result.assets[0].uri);
+        setReceiptUri(storedUri);
       }
     } catch {
-      // Ignore picker errors on unsupported environments
+      showFriendlyError({
+        title: 'Could not open photos',
+        message: 'Check photo library permission in your device settings and try again.',
+        supportCode: 'CEN-IMG-01',
+      });
     }
   };
 
@@ -710,7 +719,14 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
           {/* Compact Receipt Preview Chip */}
           {receiptUri && (
             <View style={styles.receiptPreviewRow}>
-              <Image source={{ uri: receiptUri }} style={styles.receiptThumb} contentFit="cover" />
+              <Image
+                source={{ uri: receiptUri }}
+                style={styles.receiptThumb}
+                contentFit="cover"
+                cachePolicy="memory-disk"
+                recyclingKey={receiptUri}
+                transition={120}
+              />
               <Text style={styles.receiptLabel}>Receipt attached</Text>
               <TactilePressable onPress={() => setReceiptUri(undefined)} hitSlop={8}>
                 <Trash2 size={14} color={colors.danger} />

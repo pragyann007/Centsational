@@ -2,6 +2,8 @@ import Storage from 'expo-sqlite/kv-store';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
 
 import { DEFAULT_FAVORITES, STARTER_CATEGORIES } from '@/constants/categories';
+import { deleteReceiptFile, pruneOrphanedReceipts } from '@/utils/receipts';
+import { syncSmartDailyReminder } from '@/utils/reminders';
 import type {
   CategoryBudget,
   CategoryId,
@@ -32,6 +34,7 @@ export function toLocalDateKey(date: Date = new Date()): string {
 const INITIAL_STATE: PersistedAppState = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
   hasCompletedOnboarding: false,
+  hasSeenAppTour: false,
   currencyCode: 'NPR',
   wallets: [],
   transactions: [],
@@ -119,6 +122,7 @@ function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppSta
     ...INITIAL_STATE,
     ...raw,
     schemaVersion: CURRENT_SCHEMA_VERSION,
+    hasSeenAppTour: Boolean(raw.hasSeenAppTour),
     wallets: Array.isArray(raw.wallets)
       ? raw.wallets.map((w) => ({
           ...w,
@@ -217,6 +221,7 @@ type Action =
   | { type: 'DELETE_RECURRING_RULE'; payload: string }
   | { type: 'TOGGLE_NO_SPEND_DAY'; payload: string }
   | { type: 'FORGIVE_STREAK_DAY'; payload: string }
+  | { type: 'MARK_APP_TOUR_SEEN' }
   | { type: 'RESET_ALL_DATA' };
 
 function applyTransactionToWallets(
@@ -415,7 +420,11 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       };
     }
 
-    case 'PURGE_FROM_TRASH':
+    case 'PURGE_FROM_TRASH': {
+      const target = persisted.trash.find((item) => item.transaction.id === action.payload);
+      if (target?.transaction.receiptUri) {
+        deleteReceiptFile(target.transaction.receiptUri);
+      }
       return {
         ...state,
         persisted: {
@@ -423,12 +432,19 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
           trash: persisted.trash.filter((item) => item.transaction.id !== action.payload),
         },
       };
+    }
 
-    case 'EMPTY_TRASH':
+    case 'EMPTY_TRASH': {
+      for (const item of persisted.trash) {
+        if (item.transaction.receiptUri) {
+          deleteReceiptFile(item.transaction.receiptUri);
+        }
+      }
       return {
         ...state,
         persisted: { ...persisted, trash: [] },
       };
+    }
 
     case 'ADD_WALLET': {
       const wallet: Wallet = {
@@ -740,7 +756,23 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       };
     }
 
+    case 'MARK_APP_TOUR_SEEN':
+      if (persisted.hasSeenAppTour) return state;
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          hasSeenAppTour: true,
+        },
+      };
+
     case 'RESET_ALL_DATA':
+      for (const tx of persisted.transactions) {
+        if (tx.receiptUri) deleteReceiptFile(tx.receiptUri);
+      }
+      for (const item of persisted.trash) {
+        if (item.transaction.receiptUri) deleteReceiptFile(item.transaction.receiptUri);
+      }
       return {
         lastDeletedTransaction: null,
         persisted: INITIAL_STATE,
@@ -799,6 +831,7 @@ interface AppStoreContextValue {
   deleteRecurringRule: (id: string) => void;
   toggleNoSpendDay: (dateKey?: string) => void;
   forgiveStreakDay: (dateKey: string) => void;
+  markAppTourSeen: () => void;
   resetAllData: () => void;
 }
 
@@ -812,11 +845,48 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
-      Storage.setItemSync(STORAGE_KEY, JSON.stringify(internal.persisted));
+      Storage.setItemAsync(STORAGE_KEY, JSON.stringify(internal.persisted)).catch(() => {});
     } catch {
       // Ignore write errors in restricted environments
     }
   }, [internal.persisted]);
+
+  // Defer orphaned receipt cleanup past first paint so startup stays instant
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const referenced = new Set<string>();
+      for (const tx of internal.persisted.transactions) {
+        if (tx.receiptUri) referenced.add(tx.receiptUri);
+      }
+      for (const item of internal.persisted.trash) {
+        if (item.transaction.receiptUri) referenced.add(item.transaction.receiptUri);
+      }
+      pruneOrphanedReceipts(referenced);
+    }, 1500);
+    return () => clearTimeout(timer);
+    // Run once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const todayKey = toLocalDateKey();
+  const hasLoggedToday = useMemo(
+    () =>
+      internal.persisted.transactions.some(
+        (tx) => toLocalDateKey(new Date(tx.createdAt)) === todayKey
+      ),
+    [internal.persisted.transactions, todayKey]
+  );
+
+  // Smart Daily Reminder: skips today automatically if the user already logged
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      syncSmartDailyReminder({
+        enabled: internal.persisted.remindersEnabled,
+        hasLoggedToday,
+      }).catch(() => {});
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [internal.persisted.remindersEnabled, hasLoggedToday]);
 
   useEffect(() => {
     if (!internal.lastDeletedTransaction) return;
@@ -1072,6 +1142,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const markAppTourSeen = useCallback(() => dispatch({ type: 'MARK_APP_TOUR_SEEN' }), []);
+
   const resetAllData = useCallback(() => dispatch({ type: 'RESET_ALL_DATA' }), []);
 
   const value = useMemo<AppStoreContextValue>(
@@ -1117,6 +1189,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringRule,
       toggleNoSpendDay,
       forgiveStreakDay,
+      markAppTourSeen,
       resetAllData,
     }),
     [
@@ -1161,6 +1234,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       deleteRecurringRule,
       toggleNoSpendDay,
       forgiveStreakDay,
+      markAppTourSeen,
       resetAllData,
     ]
   );

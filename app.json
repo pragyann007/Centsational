@@ -4,20 +4,24 @@
     "slug": "centsational",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/images/icon.png",
+    "icon": "./images/app-icon-logo-icon-only.png",
     "scheme": "centsational",
     "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./images/app-main-full-logo-white-transparent.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#040507"
+    },
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./images/app-icon-logo-icon-only.png"
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#040507",
+        "foregroundImage": "./images/app-icon-logo-icon-only.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.pragyannsteam.centsational"
     },
     "web": {
       "output": "server",
@@ -28,9 +32,10 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#000000",
-          "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "backgroundColor": "#040507",
+          "image": "./images/app-main-full-logo-white-transparent.png",
+          "resizeMode": "contain",
+          "imageWidth": 180
         }
       ],
       "expo-sqlite",
@@ -45,6 +50,16 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "6a06639a-d295-4cc6-9fcb-4a86095b2e74"
+      }
     }
   }
 }

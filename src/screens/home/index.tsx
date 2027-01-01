@@ -1,7 +1,8 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
+import { router } from 'expo-router';
 import { Bell, BellOff, CalendarCheck, Eye, EyeOff, Flame, RotateCcw, Search, Zap } from 'lucide-react-native';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScrollView,
   SectionList,
@@ -9,6 +10,14 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountDetailSheet } from '@/components/account-detail-sheet';
@@ -70,6 +79,45 @@ export function HomeScreen() {
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
+  const hasTriggeredTourRef = useRef(false);
+  const prevBalanceRef = useRef<number | null>(null);
+  const reducedMotion = useReducedMotion();
+  const balanceScale = useSharedValue(1);
+
+  // Subtle GPU-friendly micro-pop when total balance changes after initial mount
+  useEffect(() => {
+    if (prevBalanceRef.current === null) {
+      prevBalanceRef.current = totalBalanceMinor;
+      return;
+    }
+    if (prevBalanceRef.current !== totalBalanceMinor) {
+      prevBalanceRef.current = totalBalanceMinor;
+      if (!reducedMotion) {
+        balanceScale.set(
+          withSequence(
+            withTiming(1.035, { duration: 110 }),
+            withSpring(1, { damping: 14, stiffness: 220 })
+          )
+        );
+      }
+    }
+  }, [balanceScale, reducedMotion, totalBalanceMinor]);
+
+  const balanceAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: balanceScale.get() }],
+  }));
+
+  // Show the interactive tour once after onboarding / on first entry to Home
+  useEffect(() => {
+    if (!state.hasCompletedOnboarding || state.hasSeenAppTour || hasTriggeredTourRef.current) {
+      return;
+    }
+    hasTriggeredTourRef.current = true;
+    const timer = setTimeout(() => {
+      router.push('/guide');
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [state.hasCompletedOnboarding, state.hasSeenAppTour]);
 
   const todayKey = toLocalDateKey();
   const isNoSpendToday = state.habits.noSpendDates.includes(todayKey);
@@ -188,11 +236,11 @@ export function HomeScreen() {
           </View>
         </View>
 
-        <Text style={styles.heroBalance} selectable>
+        <Animated.Text style={[styles.heroBalance, balanceAnimatedStyle]} selectable>
           {formatMinorUnits(totalBalanceMinor, state.currencyCode, {
             hidden: state.hideAmounts,
           })}
-        </Text>
+        </Animated.Text>
 
         <ScrollView
           horizontal
@@ -372,56 +420,89 @@ export function HomeScreen() {
     </View>
   );
 
-  const renderEmpty = () => (
-    <View style={styles.emptyCard}>
-      <Image
-        source={require('@/images/app-icon-logo-icon-transparent-white.png')}
-        style={styles.emptyLogo}
-        contentFit="contain"
-      />
-      <Text style={styles.emptyTitle}>Nothing logged yet</Text>
-      <Text style={styles.emptyBody}>
-        Tap the big <Text style={styles.emptyBold}>+</Text> below or hit a quick-tap chip above to
-        drop your first spend.
-      </Text>
-      <TactilePressable
-        onPress={() => openQuickAdd()}
-        style={styles.emptyCta}
-        haptic="light">
-        <Text style={styles.emptyCtaText}>Log a spend</Text>
-      </TactilePressable>
-    </View>
+  const handleEditTx = useCallback(
+    (tx: Transaction) => openQuickAdd({ editingTransaction: tx }),
+    [openQuickAdd]
+  );
+
+  const keyExtractor = useCallback((item: Transaction) => item.id, []);
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: TransactionSection }) => (
+      <Text style={styles.dayHeader}>{section.title}</Text>
+    ),
+    []
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: Transaction }) => (
+      <View style={styles.rowWrap}>
+        <TransactionRow
+          transaction={item}
+          currencyCode={state.currencyCode}
+          walletName={walletNameMap[item.walletId] ?? 'Wallet'}
+          destWalletName={
+            item.destinationWalletId ? walletNameMap[item.destinationWalletId] : undefined
+          }
+          categories={state.categories}
+          hideAmounts={state.hideAmounts}
+          onEdit={handleEditTx}
+          onDelete={deleteTransaction}
+          onDuplicate={duplicateTransaction}
+        />
+      </View>
+    ),
+    [
+      deleteTransaction,
+      duplicateTransaction,
+      handleEditTx,
+      state.categories,
+      state.currencyCode,
+      state.hideAmounts,
+      walletNameMap,
+    ]
+  );
+
+  const renderEmpty = useCallback(
+    () => (
+      <View style={styles.emptyCard}>
+        <Image
+          source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+          style={styles.emptyLogo}
+          contentFit="contain"
+          cachePolicy="memory-disk"
+        />
+        <Text style={styles.emptyTitle}>Nothing logged yet</Text>
+        <Text style={styles.emptyBody}>
+          Tap the big <Text style={styles.emptyBold}>+</Text> below or hit a quick-tap chip above to
+          drop your first spend.
+        </Text>
+        <TactilePressable
+          onPress={() => openQuickAdd()}
+          style={styles.emptyCta}
+          haptic="light">
+          <Text style={styles.emptyCtaText}>Log a spend</Text>
+        </TactilePressable>
+      </View>
+    ),
+    [openQuickAdd]
   );
 
   return (
     <View style={[styles.root, { paddingTop: insets.top + spacing.sm }]}>
       <SectionList
         sections={sections}
-        keyExtractor={(item) => item.id}
+        keyExtractor={keyExtractor}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={renderEmpty}
-        renderSectionHeader={({ section }) => (
-          <Text style={styles.dayHeader}>{section.title}</Text>
-        )}
-        renderItem={({ item }) => (
-          <View style={styles.rowWrap}>
-            <TransactionRow
-              transaction={item}
-              currencyCode={state.currencyCode}
-              walletName={walletNameMap[item.walletId] ?? 'Wallet'}
-              destWalletName={
-                item.destinationWalletId ? walletNameMap[item.destinationWalletId] : undefined
-              }
-              categories={state.categories}
-              hideAmounts={state.hideAmounts}
-              onEdit={(tx) => openQuickAdd({ editingTransaction: tx })}
-              onDelete={deleteTransaction}
-              onDuplicate={duplicateTransaction}
-            />
-          </View>
-        )}
+        renderSectionHeader={renderSectionHeader}
+        renderItem={renderItem}
         stickySectionHeadersEnabled={false}
         showsVerticalScrollIndicator={false}
+        initialNumToRender={12}
+        maxToRenderPerBatch={10}
+        windowSize={7}
+        removeClippedSubviews={process.env.EXPO_OS === 'android'}
         contentContainerStyle={styles.listContent}
       />
 
