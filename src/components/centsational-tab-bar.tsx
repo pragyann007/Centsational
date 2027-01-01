@@ -1,11 +1,12 @@
-import { BarChart2, Home, Plus, Target, WalletCards } from 'lucide-react-native';
+import { BarChart2, Home, Plus, Shapes, Target, WalletCards } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useQuickAdd } from '@/components/quick-add-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
-import { colors, fontFamily, radius, spacing } from '@/theme';
+import { type AppColors, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 
 interface CentsationalTabBarProps {
   state: {
@@ -29,25 +30,31 @@ const TAB_CONFIG: Record<
   index: {
     label: 'Home',
     renderIcon: (color, active) => (
-      <Home size={20} color={color} strokeWidth={active ? 2.4 : 1.9} />
+      <Home size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
     ),
   },
   stats: {
     label: 'Stats',
     renderIcon: (color, active) => (
-      <BarChart2 size={20} color={color} strokeWidth={active ? 2.4 : 1.9} />
+      <BarChart2 size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
+    ),
+  },
+  categories: {
+    label: 'Categories',
+    renderIcon: (color, active) => (
+      <Shapes size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
     ),
   },
   budgets: {
     label: 'Budgets',
     renderIcon: (color, active) => (
-      <Target size={20} color={color} strokeWidth={active ? 2.4 : 1.9} />
+      <Target size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
     ),
   },
   more: {
     label: 'More',
     renderIcon: (color, active) => (
-      <WalletCards size={20} color={color} strokeWidth={active ? 2.4 : 1.9} />
+      <WalletCards size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
     ),
   },
 };
@@ -59,16 +66,19 @@ export const CentsationalTabBar = React.memo(function CentsationalTabBar({
 }: CentsationalTabBarProps) {
   const insets = useSafeAreaInsets();
   const { openQuickAdd } = useQuickAdd();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
 
   const routes = state.routes;
-  const leftRoutes = routes.slice(0, 2);
-  const rightRoutes = routes.slice(2);
+  const splitIndex = Math.ceil(routes.length / 2);
+  const leftRoutes = routes.slice(0, splitIndex);
+  const rightRoutes = routes.slice(splitIndex);
 
   const renderTab = (route: (typeof routes)[number], index: number) => {
     const isFocused = state.index === index;
     const config = TAB_CONFIG[route.name] ?? {
       label: route.name,
-      renderIcon: (c: string) => <Home size={20} color={c} />,
+      renderIcon: (c: string) => <Home size={19} color={c} />,
     };
 
     const onPress = () => {
@@ -96,7 +106,9 @@ export const CentsationalTabBar = React.memo(function CentsationalTabBar({
         <View style={[styles.tabPill, isFocused && styles.tabPillActive]}>
           {config.renderIcon(isFocused ? colors.invertedText : colors.textMuted, isFocused)}
         </View>
-        <Text style={[styles.tabLabel, isFocused && styles.tabLabelActive]}>{config.label}</Text>
+        <Text style={[styles.tabLabel, isFocused && styles.tabLabelActive]} numberOfLines={1}>
+          {config.label}
+        </Text>
       </TactilePressable>
     );
   };
@@ -119,71 +131,74 @@ export const CentsationalTabBar = React.memo(function CentsationalTabBar({
           accessibilityLabel="Quick add transaction"
           style={styles.addBtnWrap}>
           <View style={styles.addBtn}>
-            <Plus size={26} color={colors.invertedText} strokeWidth={2.8} />
+            <Plus size={24} color={colors.invertedText} strokeWidth={2.8} />
           </View>
         </TactilePressable>
 
-        {rightRoutes.map((route, i) => renderTab(route, i + 2))}
+        {rightRoutes.map((route, i) => renderTab(route, i + splitIndex))}
       </View>
     </View>
   );
 });
 
-const styles = StyleSheet.create({
-  barOuter: {
-    backgroundColor: colors.canvas,
-    borderTopWidth: 1,
-    borderTopColor: colors.border,
-    paddingTop: spacing.sm,
-    paddingHorizontal: spacing.sm,
-  },
-  barInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-around',
-    minHeight: 56,
-  },
-  tabItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 48,
-    gap: 3,
-  },
-  tabPill: {
-    paddingHorizontal: 14,
-    paddingVertical: 5,
-    borderRadius: radius.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabPillActive: {
-    backgroundColor: colors.invertedBg,
-  },
-  tabLabel: {
-    fontFamily: fontFamily.medium,
-    fontSize: 11,
-    color: colors.textMuted,
-  },
-  tabLabelActive: {
-    fontFamily: fontFamily.bold,
-    color: colors.text,
-  },
-  addBtnWrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: spacing.xs,
-    marginTop: -10,
-  },
-  addBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: radius.pill,
-    backgroundColor: colors.invertedBg,
-    borderWidth: 2,
-    borderColor: colors.black,
-    alignItems: 'center',
-    justifyContent: 'center',
-    boxShadow: '0 4px 14px rgba(255, 255, 255, 0.16)',
-  },
-});
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
+    barOuter: {
+      backgroundColor: colors.canvas,
+      borderTopWidth: 1,
+      borderTopColor: colors.border,
+      paddingTop: spacing.sm,
+      paddingHorizontal: spacing.xs,
+    },
+    barInner: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      minHeight: 56,
+    },
+    tabItem: {
+      flex: 1,
+      minWidth: 44,
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 3,
+    },
+    tabPill: {
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+      borderRadius: radius.pill,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    tabPillActive: {
+      backgroundColor: colors.invertedBg,
+    },
+    tabLabel: {
+      fontFamily: fontFamily.medium,
+      fontSize: 10,
+      color: colors.textMuted,
+    },
+    tabLabelActive: {
+      fontFamily: fontFamily.bold,
+      color: colors.text,
+    },
+    addBtnWrap: {
+      minWidth: 48,
+      minHeight: 48,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 2,
+      marginTop: -10,
+    },
+    addBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: radius.pill,
+      backgroundColor: colors.invertedBg,
+      borderWidth: 2,
+      borderColor: colors.black,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+  });

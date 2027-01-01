@@ -8,6 +8,7 @@ import Animated, {
   useSharedValue,
   withDelay,
   withRepeat,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -44,8 +45,8 @@ export function AnimatedSplashScreen({
   }, [onAnimationComplete]);
 
   const overlayOpacity = useSharedValue(1);
-  const logoOpacity = useSharedValue(reducedMotion ? 1 : 0);
-  const logoScale = useSharedValue(reducedMotion ? 1 : 0.9);
+  const logoOpacity = useSharedValue(reducedMotion ? 1 : 0.85);
+  const logoScale = useSharedValue(reducedMotion ? 1 : 0.82);
   const metaOpacity = useSharedValue(reducedMotion ? 1 : 0);
 
   const cwDeg = useSharedValue(0);
@@ -62,9 +63,14 @@ export function AnimatedSplashScreen({
       return;
     }
 
-    logoOpacity.set(withTiming(1, { duration: 420, easing: Easing.out(Easing.cubic) }));
-    logoScale.set(withSpring(1, { damping: 16, stiffness: 130, mass: 0.9 }));
-    metaOpacity.set(withDelay(300, withTiming(1, { duration: 420 })));
+    logoOpacity.set(withTiming(1, { duration: 360, easing: Easing.out(Easing.cubic) }));
+    logoScale.set(
+      withSequence(
+        withSpring(1.06, { damping: 14, stiffness: 150, mass: 0.8 }),
+        withSpring(1, { damping: 16, stiffness: 140, mass: 0.9 })
+      )
+    );
+    metaOpacity.set(withDelay(240, withTiming(1, { duration: 400 })));
 
     cwDeg.set(
       withRepeat(withTiming(360, { duration: 28000, easing: Easing.linear }), -1, false)
@@ -89,7 +95,7 @@ export function AnimatedSplashScreen({
     if (!isAppReady || hasExitedRef.current) return;
     hasExitedRef.current = true;
 
-    const minDisplayMs = reducedMotion ? 200 : 1350;
+    const minDisplayMs = reducedMotion ? 200 : 1500;
     const timer = setTimeout(() => {
       overlayOpacity.set(
         withTiming(

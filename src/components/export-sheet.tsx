@@ -27,7 +27,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TactilePressable } from '@/components/tactile-pressable';
 import { toLocalDateKey, useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import {
   endOfDay,
   filterTransactionsInRange,
@@ -89,6 +90,8 @@ const FORMAT_OPTIONS: {
 
 export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, totalBalanceMinor } = useAppStore();
 
   const [format, setFormat] = useState<ExportFormat>('csv');
@@ -467,7 +470,8 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.canvas,

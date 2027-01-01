@@ -6,11 +6,11 @@ import {
   Poppins_800ExtraBold,
   useFonts,
 } from '@expo-google-fonts/poppins';
-import { DarkTheme, ThemeProvider } from 'expo-router/react-navigation';
+import { DarkTheme, DefaultTheme, ThemeProvider } from 'expo-router/react-navigation';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -19,21 +19,53 @@ import { AppErrorBoundary } from '@/components/error-boundary';
 import { FriendlyErrorProvider } from '@/components/friendly-error';
 import { QuickAddProvider } from '@/components/quick-add-sheet';
 import { AppStoreProvider } from '@/store/app-store';
-import { colors } from '@/theme';
+import { useAppTheme } from '@/theme/use-app-theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
-const CentsationalDarkTheme = {
-  ...DarkTheme,
-  colors: {
-    ...DarkTheme.colors,
-    background: colors.black,
-    card: colors.card,
-    text: colors.text,
-    border: colors.border,
-    primary: colors.text,
-  },
-};
+function ThemedRootContent() {
+  const { isDark, colors } = useAppTheme();
+
+  const navTheme = useMemo(() => {
+    const base = isDark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        background: colors.black,
+        card: colors.card,
+        text: colors.text,
+        border: colors.border,
+        primary: colors.text,
+      },
+    };
+  }, [colors, isDark]);
+
+  return (
+    <ThemeProvider value={navTheme}>
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <FriendlyErrorProvider>
+        <QuickAddProvider>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              contentStyle: { backgroundColor: colors.black },
+            }}>
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen
+              name="onboarding"
+              options={{ animation: 'fade', gestureEnabled: false }}
+            />
+            <Stack.Screen
+              name="guide"
+              options={{ presentation: 'modal', animation: 'fade' }}
+            />
+          </Stack>
+        </QuickAddProvider>
+      </FriendlyErrorProvider>
+    </ThemeProvider>
+  );
+}
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -76,30 +108,9 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#040507' }}>
         <AppErrorBoundary>
-          <ThemeProvider value={CentsationalDarkTheme}>
-            <StatusBar style="light" />
-            <FriendlyErrorProvider>
-              <AppStoreProvider>
-                <QuickAddProvider>
-                  <Stack
-                    screenOptions={{
-                      headerShown: false,
-                      contentStyle: { backgroundColor: colors.black },
-                    }}>
-                    <Stack.Screen name="(tabs)" />
-                    <Stack.Screen
-                      name="onboarding"
-                      options={{ animation: 'fade', gestureEnabled: false }}
-                    />
-                    <Stack.Screen
-                      name="guide"
-                      options={{ presentation: 'modal', animation: 'fade' }}
-                    />
-                  </Stack>
-                </QuickAddProvider>
-              </AppStoreProvider>
-            </FriendlyErrorProvider>
-          </ThemeProvider>
+          <AppStoreProvider>
+            <ThemedRootContent />
+          </AppStoreProvider>
         </AppErrorBoundary>
 
         {!splashDone && (

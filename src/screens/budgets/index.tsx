@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { AlertTriangle, Check, Edit3, Plus, Sparkles } from 'lucide-react-native';
+import { AlertTriangle, Check, Edit3, Plus, Sparkles, Trash2 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -12,10 +12,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
+import { HelpTooltipButton } from '@/components/help-tooltip';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { getCategoryMeta } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { BudgetPeriod, CategoryId } from '@/types/finance';
 import { formatMinorUnits, minorToInputString, parseMajorToMinor } from '@/utils/money';
 
@@ -34,11 +36,14 @@ function isWithinBudgetPeriod(isoDate: string, period: BudgetPeriod): boolean {
 
 export function BudgetsScreen() {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     state,
     monthSpentMinor,
     setMonthlyBudget,
     setCategoryBudget,
+    deleteCategoryBudget,
     addSavingsGoal,
     contributeSavingsGoal,
   } = useAppStore();
@@ -52,10 +57,17 @@ export function BudgetsScreen() {
   const [catInput, setCatInput] = useState('');
   const [catPeriod, setCatPeriod] = useState<BudgetPeriod>('monthly');
 
+  const [addingCatLimit, setAddingCatLimit] = useState(false);
+  const [newLimitCatId, setNewLimitCatId] = useState<CategoryId>('groceries');
+  const [newLimitAmount, setNewLimitAmount] = useState('');
+  const [newLimitPeriod, setNewLimitPeriod] = useState<BudgetPeriod>('monthly');
+
   const [addingGoal, setAddingGoal] = useState(false);
   const [goalTitle, setGoalTitle] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalDate, setGoalDate] = useState('');
+  const [contributingGoalId, setContributingGoalId] = useState<string | null>(null);
+  const [goalContributeAmount, setGoalContributeAmount] = useState('');
   const [milestoneBanner, setMilestoneBanner] = useState<string | null>(null);
 
   const spendByCatAndPeriod = useMemo(() => {
@@ -89,6 +101,21 @@ export function BudgetsScreen() {
     state.monthlyBudgetMinor > 0 && monthSpentMinor >= state.monthlyBudgetMinor;
   const isMonthlyNear =
     state.monthlyBudgetMinor > 0 && monthlyRatio >= 0.8 && !isMonthlyOver;
+  const isMonthlyWarn =
+    state.monthlyBudgetMinor > 0 && monthlyRatio >= 0.6 && monthlyRatio < 0.8;
+  const monthlyBarColor =
+    isMonthlyOver || isMonthlyNear
+      ? colors.danger
+      : isMonthlyWarn
+      ? colors.warning
+      : colors.positive;
+
+  const availableCategoriesForLimit = useMemo(() => {
+    const used = new Set(state.categoryBudgets.map((b) => b.categoryId));
+    return state.categories.filter(
+      (c) => (c.type === 'expense' || c.type === 'both') && !used.has(c.id)
+    );
+  }, [state.categories, state.categoryBudgets]);
 
   const handleSaveMonthly = () => {
     const minor = parseMajorToMinor(monthlyInput, state.currencyCode);
@@ -108,6 +135,19 @@ export function BudgetsScreen() {
       });
     }
     setEditingCatId(null);
+  };
+
+  const handleAddCategoryLimit = () => {
+    const minor = parseMajorToMinor(newLimitAmount, state.currencyCode);
+    if (minor <= 0 || !newLimitCatId) return;
+    setCategoryBudget({
+      categoryId: newLimitCatId,
+      limitMinor: minor,
+      period: newLimitPeriod,
+      rolloverEnabled: false,
+    });
+    setNewLimitAmount('');
+    setAddingCatLimit(false);
   };
 
   const handleCreateGoal = () => {
@@ -158,22 +198,30 @@ export function BudgetsScreen() {
           <View style={styles.cardHeader}>
             <Text style={styles.cardEyebrow}>MONTHLY LIMIT</Text>
             <View style={styles.headerPills}>
-              <TactilePressable
-                onPress={() =>
-                  setMonthlyBudget(state.monthlyBudgetMinor, !state.monthlyRolloverEnabled)
-                }
-                style={[
-                  styles.rolloverPill,
-                  state.monthlyRolloverEnabled && styles.rolloverPillActive,
-                ]}>
-                <Text
+              <View style={styles.rolloverGroup}>
+                <TactilePressable
+                  onPress={() =>
+                    setMonthlyBudget(state.monthlyBudgetMinor, !state.monthlyRolloverEnabled)
+                  }
                   style={[
-                    styles.rolloverText,
-                    state.monthlyRolloverEnabled && styles.rolloverTextActive,
+                    styles.rolloverPill,
+                    state.monthlyRolloverEnabled && styles.rolloverPillActive,
                   ]}>
-                  Rollover {state.monthlyRolloverEnabled ? 'On' : 'Off'}
-                </Text>
-              </TactilePressable>
+                  <Text
+                    style={[
+                      styles.rolloverText,
+                      state.monthlyRolloverEnabled && styles.rolloverTextActive,
+                    ]}>
+                    Rollover {state.monthlyRolloverEnabled ? 'On' : 'Off'}
+                  </Text>
+                </TactilePressable>
+                <HelpTooltipButton
+                  title="Monthly Rollover"
+                  body="When Rollover is On, any unspent monthly budget carries into next month. When Off, your monthly budget resets fresh each month."
+                  accessibilityLabel="Explain Rollover On/Off"
+                  size={13}
+                />
+              </View>
 
               <TactilePressable
                 onPress={() => {
@@ -226,10 +274,7 @@ export function BudgetsScreen() {
             <View
               style={[
                 styles.fill,
-                { width: `${Math.round(monthlyRatio * 100)}%` },
-                { backgroundColor: colors.positive },
-                isMonthlyNear && { backgroundColor: colors.warning },
-                isMonthlyOver && { backgroundColor: colors.danger },
+                { width: `${Math.round(monthlyRatio * 100)}%`, backgroundColor: monthlyBarColor },
               ]}
             />
           </View>
@@ -260,7 +305,103 @@ export function BudgetsScreen() {
 
         {/* Category Limits */}
         <View style={styles.sectionBlock}>
-          <Text style={styles.sectionEyebrow}>CATEGORY LIMITS</Text>
+          <View style={styles.sectionHeaderRow}>
+            <Text style={styles.sectionEyebrow}>CATEGORY LIMITS</Text>
+            <TactilePressable
+              onPress={() => {
+                if (!addingCatLimit && availableCategoriesForLimit.length > 0) {
+                  setNewLimitCatId(availableCategoriesForLimit[0].id);
+                }
+                setAddingCatLimit((v) => !v);
+              }}
+              hitSlop={8}
+              style={styles.addGoalBtn}>
+              <Plus size={14} color={colors.invertedText} strokeWidth={2.5} />
+              <Text style={styles.addGoalText}>
+                {addingCatLimit ? 'Close' : 'Add Limit'}
+              </Text>
+            </TactilePressable>
+          </View>
+
+          {addingCatLimit && (
+            <View style={styles.card}>
+              {availableCategoriesForLimit.length === 0 ? (
+                <Text style={styles.catSub}>
+                  All expense categories already have limits.
+                </Text>
+              ) : (
+                <>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.limitCatStrip}>
+                    {availableCategoriesForLimit.map((c) => {
+                      const active = newLimitCatId === c.id;
+                      return (
+                        <TactilePressable
+                          key={c.id}
+                          onPress={() => setNewLimitCatId(c.id)}
+                          style={[
+                            styles.limitCatChip,
+                            active && styles.limitCatChipActive,
+                          ]}>
+                          <CategoryIcon
+                            categoryId={c.id}
+                            category={c}
+                            size={13}
+                            color={active ? colors.invertedText : colors.text}
+                          />
+                          <Text
+                            style={[
+                              styles.limitCatText,
+                              active && styles.limitCatTextActive,
+                            ]}>
+                            {c.label}
+                          </Text>
+                        </TactilePressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  <View style={styles.periodRow}>
+                    {(['weekly', 'monthly', 'annual'] as const).map((p) => {
+                      const active = newLimitPeriod === p;
+                      return (
+                        <TactilePressable
+                          key={p}
+                          onPress={() => setNewLimitPeriod(p)}
+                          style={[styles.periodChip, active && styles.periodChipActive]}>
+                          <Text
+                            style={[
+                              styles.periodText,
+                              active && styles.periodTextActive,
+                            ]}>
+                            {p}
+                          </Text>
+                        </TactilePressable>
+                      );
+                    })}
+                  </View>
+
+                  <View style={styles.inlineEditRow}>
+                    <TextInput
+                      value={newLimitAmount}
+                      onChangeText={(t) => setNewLimitAmount(t.replace(/[^0-9.]/g, ''))}
+                      keyboardType="decimal-pad"
+                      placeholder="Limit amount"
+                      placeholderTextColor={colors.textSubtle}
+                      style={styles.inlineInput}
+                    />
+                    <TactilePressable
+                      onPress={handleAddCategoryLimit}
+                      style={styles.saveIconBtn}>
+                      <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
+                    </TactilePressable>
+                  </View>
+                </>
+              )}
+            </View>
+          )}
 
           {state.categoryBudgets.map((cb) => {
             const cat = getCategoryMeta(cb.categoryId, state.categories);
@@ -331,6 +472,14 @@ export function BudgetsScreen() {
                       hitSlop={8}
                       style={styles.miniEditBtn}>
                       <Edit3 size={14} color={colors.textMuted} strokeWidth={2} />
+                    </TactilePressable>
+
+                    <TactilePressable
+                      onPress={() => deleteCategoryBudget(cb.categoryId)}
+                      hitSlop={8}
+                      accessibilityLabel={`Delete ${cat.label} limit`}
+                      style={styles.miniEditBtn}>
+                      <Trash2 size={14} color={colors.danger} strokeWidth={2} />
                     </TactilePressable>
                   </View>
                 </View>
@@ -439,7 +588,7 @@ export function BudgetsScreen() {
               goal.targetMinor > 0
                 ? Math.min(100, Math.round((goal.savedMinor / goal.targetMinor) * 100))
                 : 0;
-            const stepMinor = Math.max(100, Math.round(goal.targetMinor / 10));
+            const isContributing = contributingGoalId === goal.id;
 
             return (
               <View key={goal.id} style={styles.catBudgetCard}>
@@ -460,27 +609,71 @@ export function BudgetsScreen() {
                   </View>
 
                   <TactilePressable
-                    haptic="medium"
+                    haptic="selection"
                     onPress={() => {
-                      const nextSaved = goal.savedMinor + stepMinor;
-                      if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
-                        Haptics.notificationAsync(
-                          Haptics.NotificationFeedbackType.Success
-                        ).catch(() => {});
-                      }
-                      contributeSavingsGoal(goal.id, stepMinor);
-                      if (goal.savedMinor < goal.targetMinor && nextSaved >= goal.targetMinor) {
-                        showMilestone(`Goal unlocked: ${goal.title}!`);
-                      }
+                      setContributingGoalId(isContributing ? null : goal.id);
+                      setGoalContributeAmount('');
                     }}
                     style={styles.stashBtn}>
                     <Plus size={13} color={colors.invertedText} strokeWidth={2.5} />
-                    <Text style={styles.stashBtnText}>Stash {pct}%</Text>
+                    <Text style={styles.stashBtnText}>
+                      {isContributing ? 'Cancel' : `Add (${pct}%)`}
+                    </Text>
                   </TactilePressable>
                 </View>
 
+                {isContributing && (
+                  <View style={styles.inlineEditRow}>
+                    <TextInput
+                      value={goalContributeAmount}
+                      onChangeText={(t) =>
+                        setGoalContributeAmount(t.replace(/[^0-9.]/g, ''))
+                      }
+                      keyboardType="decimal-pad"
+                      placeholder="Enter amount to add"
+                      placeholderTextColor={colors.textSubtle}
+                      style={styles.inlineInput}
+                      autoFocus
+                    />
+                    <TactilePressable
+                      onPress={() => {
+                        const addMinor = parseMajorToMinor(
+                          goalContributeAmount,
+                          state.currencyCode
+                        );
+                        if (addMinor <= 0) return;
+                        const nextSaved = goal.savedMinor + addMinor;
+                        if (
+                          process.env.EXPO_OS === 'ios' ||
+                          process.env.EXPO_OS === 'android'
+                        ) {
+                          Haptics.notificationAsync(
+                            Haptics.NotificationFeedbackType.Success
+                          ).catch(() => {});
+                        }
+                        contributeSavingsGoal(goal.id, addMinor);
+                        if (
+                          goal.savedMinor < goal.targetMinor &&
+                          nextSaved >= goal.targetMinor
+                        ) {
+                          showMilestone(`Goal unlocked: ${goal.title}!`);
+                        }
+                        setContributingGoalId(null);
+                        setGoalContributeAmount('');
+                      }}
+                      style={styles.saveIconBtn}>
+                      <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
+                    </TactilePressable>
+                  </View>
+                )}
+
                 <View style={styles.track}>
-                  <View style={[styles.fill, { width: `${pct}%` }]} />
+                  <View
+                    style={[
+                      styles.fill,
+                      { width: `${pct}%`, backgroundColor: colors.positive },
+                    ]}
+                  />
                 </View>
               </View>
             );
@@ -491,7 +684,8 @@ export function BudgetsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -545,6 +739,38 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.xs,
+  },
+  rolloverGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  limitCatStrip: {
+    gap: spacing.xs,
+  },
+  limitCatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 34,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  limitCatChipActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  limitCatText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  limitCatTextActive: {
+    fontFamily: fontFamily.bold,
+    color: colors.invertedText,
   },
   rolloverPill: {
     paddingHorizontal: spacing.sm,

@@ -15,6 +15,7 @@ import type {
   RecurringCadence,
   RecurringRule,
   SavingsGoal,
+  ThemeMode,
   Transaction,
   TrashedTransaction,
   Wallet,
@@ -36,6 +37,7 @@ const INITIAL_STATE: PersistedAppState = {
   schemaVersion: CURRENT_SCHEMA_VERSION,
   hasCompletedOnboarding: false,
   hasSeenAppTour: false,
+  themeMode: 'dark',
   currencyCode: 'NPR',
   wallets: [],
   transactions: [],
@@ -124,6 +126,7 @@ function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppSta
     ...raw,
     schemaVersion: CURRENT_SCHEMA_VERSION,
     hasSeenAppTour: Boolean(raw.hasSeenAppTour),
+    themeMode: raw.themeMode === 'light' ? 'light' : 'dark',
     wallets: Array.isArray(raw.wallets)
       ? raw.wallets
           .filter((w): w is Wallet => Boolean(w && typeof w === 'object' && typeof w.id === 'string'))
@@ -195,6 +198,8 @@ type Action =
       };
     }
   | { type: 'SET_CURRENCY'; payload: CurrencyCode }
+  | { type: 'SET_THEME_MODE'; payload: ThemeMode }
+  | { type: 'TOGGLE_THEME_MODE' }
   | { type: 'TOGGLE_HIDE_AMOUNTS' }
   | { type: 'TOGGLE_REMINDERS' }
   | { type: 'ADD_TRANSACTION'; payload: Omit<Transaction, 'id' | 'createdAt'> & { createdAt?: string } }
@@ -210,12 +215,14 @@ type Action =
   | { type: 'UPDATE_WALLET'; payload: Wallet }
   | { type: 'UPDATE_WALLET_BALANCE'; payload: { id: string; balanceMinor: number } }
   | { type: 'ADD_CATEGORY'; payload: Omit<CategoryMeta, 'id'> }
+  | { type: 'UPDATE_CATEGORY'; payload: CategoryMeta }
   | { type: 'MOVE_CATEGORY'; payload: { id: CategoryId; direction: 'up' | 'down' } }
   | { type: 'MERGE_CATEGORIES'; payload: { sourceId: CategoryId; targetId: CategoryId } }
   | { type: 'ADD_FAVORITE'; payload: Omit<QuickFavorite, 'id'> }
   | { type: 'REMOVE_FAVORITE'; payload: string }
   | { type: 'SET_MONTHLY_BUDGET'; payload: { limitMinor: number; rolloverEnabled?: boolean } }
   | { type: 'SET_CATEGORY_BUDGET'; payload: CategoryBudget }
+  | { type: 'DELETE_CATEGORY_BUDGET'; payload: CategoryId }
   | { type: 'ADD_SAVINGS_GOAL'; payload: Omit<SavingsGoal, 'id'> }
   | { type: 'CONTRIBUTE_SAVINGS_GOAL'; payload: { id: string; amountMinor: number } }
   | {
@@ -306,6 +313,21 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       return {
         ...state,
         persisted: { ...persisted, currencyCode: action.payload },
+      };
+
+    case 'SET_THEME_MODE':
+      return {
+        ...state,
+        persisted: { ...persisted, themeMode: action.payload },
+      };
+
+    case 'TOGGLE_THEME_MODE':
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          themeMode: persisted.themeMode === 'light' ? 'dark' : 'light',
+        },
       };
 
     case 'TOGGLE_HIDE_AMOUNTS':
@@ -525,6 +547,17 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       };
     }
 
+    case 'UPDATE_CATEGORY':
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          categories: persisted.categories.map((c) =>
+            c.id === action.payload.id ? action.payload : c
+          ),
+        },
+      };
+
     case 'MOVE_CATEGORY': {
       const idx = persisted.categories.findIndex((c) => c.id === action.payload.id);
       if (idx === -1) return state;
@@ -616,6 +649,17 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
         persisted: { ...persisted, categoryBudgets: nextBudgets },
       };
     }
+
+    case 'DELETE_CATEGORY_BUDGET':
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          categoryBudgets: persisted.categoryBudgets.filter(
+            (b) => b.categoryId !== action.payload
+          ),
+        },
+      };
 
     case 'ADD_SAVINGS_GOAL': {
       const goal: SavingsGoal = { ...action.payload, id: generateId('goal') };
@@ -822,6 +866,8 @@ interface AppStoreContextValue {
     firstTransaction?: Omit<Transaction, 'id' | 'createdAt'>;
   }) => void;
   setCurrency: (code: CurrencyCode) => void;
+  setThemeMode: (mode: ThemeMode) => void;
+  toggleThemeMode: () => void;
   toggleHideAmounts: () => void;
   toggleReminders: () => void;
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'> & { createdAt?: string }) => void;
@@ -837,12 +883,14 @@ interface AppStoreContextValue {
   updateWallet: (wallet: Wallet) => void;
   updateWalletBalance: (id: string, balanceMinor: number) => void;
   addCategory: (cat: Omit<CategoryMeta, 'id'>) => void;
+  updateCategory: (cat: CategoryMeta) => void;
   moveCategory: (id: CategoryId, direction: 'up' | 'down') => void;
   mergeCategories: (sourceId: CategoryId, targetId: CategoryId) => void;
   addFavorite: (fav: Omit<QuickFavorite, 'id'>) => void;
   removeFavorite: (id: string) => void;
   setMonthlyBudget: (limitMinor: number, rolloverEnabled?: boolean) => void;
   setCategoryBudget: (budget: CategoryBudget) => void;
+  deleteCategoryBudget: (categoryId: CategoryId) => void;
   addSavingsGoal: (goal: Omit<SavingsGoal, 'id'>) => void;
   contributeSavingsGoal: (id: string, amountMinor: number) => void;
   addLendBorrow: (
@@ -1019,6 +1067,13 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const setThemeMode = useCallback(
+    (mode: ThemeMode) => dispatch({ type: 'SET_THEME_MODE', payload: mode }),
+    []
+  );
+
+  const toggleThemeMode = useCallback(() => dispatch({ type: 'TOGGLE_THEME_MODE' }), []);
+
   const toggleHideAmounts = useCallback(() => dispatch({ type: 'TOGGLE_HIDE_AMOUNTS' }), []);
   const toggleReminders = useCallback(() => dispatch({ type: 'TOGGLE_REMINDERS' }), []);
 
@@ -1083,6 +1138,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const updateCategory = useCallback(
+    (cat: CategoryMeta) => dispatch({ type: 'UPDATE_CATEGORY', payload: cat }),
+    []
+  );
+
   const moveCategory = useCallback(
     (id: CategoryId, direction: 'up' | 'down') =>
       dispatch({ type: 'MOVE_CATEGORY', payload: { id, direction } }),
@@ -1113,6 +1173,12 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const setCategoryBudget = useCallback(
     (budget: CategoryBudget) => dispatch({ type: 'SET_CATEGORY_BUDGET', payload: budget }),
+    []
+  );
+
+  const deleteCategoryBudget = useCallback(
+    (categoryId: CategoryId) =>
+      dispatch({ type: 'DELETE_CATEGORY_BUDGET', payload: categoryId }),
     []
   );
 
@@ -1186,6 +1252,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       missedYesterdayKey,
       completeOnboarding,
       setCurrency,
+      setThemeMode,
+      toggleThemeMode,
       toggleHideAmounts,
       toggleReminders,
       addTransaction,
@@ -1201,12 +1269,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       updateWallet,
       updateWalletBalance,
       addCategory,
+      updateCategory,
       moveCategory,
       mergeCategories,
       addFavorite,
       removeFavorite,
       setMonthlyBudget,
       setCategoryBudget,
+      deleteCategoryBudget,
       addSavingsGoal,
       contributeSavingsGoal,
       addLendBorrow,
@@ -1231,6 +1301,8 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       missedYesterdayKey,
       completeOnboarding,
       setCurrency,
+      setThemeMode,
+      toggleThemeMode,
       toggleHideAmounts,
       toggleReminders,
       addTransaction,
@@ -1246,12 +1318,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       updateWallet,
       updateWalletBalance,
       addCategory,
+      updateCategory,
       moveCategory,
       mergeCategories,
       addFavorite,
       removeFavorite,
       setMonthlyBudget,
       setCategoryBudget,
+      deleteCategoryBudget,
       addSavingsGoal,
       contributeSavingsGoal,
       addLendBorrow,

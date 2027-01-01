@@ -149,10 +149,13 @@ export interface HabitState {
   forgivenDates: string[];
 }
 
+export type ThemeMode = 'dark' | 'light';
+
 export interface PersistedAppState {
   schemaVersion: number;
   hasCompletedOnboarding: boolean;
   hasSeenAppTour: boolean;
+  themeMode: ThemeMode;
   currencyCode: CurrencyCode;
   wallets: Wallet[];
   transactions: Transaction[];

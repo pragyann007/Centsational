@@ -1,6 +1,6 @@
 import type { TextStyle } from 'react-native';
 
-import { colors } from './colors';
+import { type AppColors, darkColors } from './colors';
 
 export const fontFamily = {
   regular: 'Poppins_400Regular',
@@ -10,97 +10,101 @@ export const fontFamily = {
   extrabold: 'Poppins_800ExtraBold',
 } as const;
 
-export const typography = {
-  hero: {
-    fontFamily: fontFamily.extrabold,
-    fontSize: 36,
-    lineHeight: 42,
-    letterSpacing: -1.2,
-    color: colors.text,
-  },
-  h1: {
-    fontFamily: fontFamily.bold,
-    fontSize: 28,
-    lineHeight: 34,
-    letterSpacing: -0.8,
-    color: colors.text,
-  },
-  h2: {
-    fontFamily: fontFamily.bold,
-    fontSize: 22,
-    lineHeight: 28,
-    letterSpacing: -0.5,
-    color: colors.text,
-  },
-  h3: {
-    fontFamily: fontFamily.semibold,
-    fontSize: 17,
-    lineHeight: 23,
-    letterSpacing: -0.3,
-    color: colors.text,
-  },
-  body: {
-    fontFamily: fontFamily.regular,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.text,
-  },
-  bodyMedium: {
-    fontFamily: fontFamily.medium,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.text,
-  },
-  bodySemibold: {
-    fontFamily: fontFamily.semibold,
-    fontSize: 15,
-    lineHeight: 22,
-    color: colors.text,
-  },
-  caption: {
-    fontFamily: fontFamily.medium,
-    fontSize: 13,
-    lineHeight: 18,
-    color: colors.textMuted,
-  },
-  micro: {
-    fontFamily: fontFamily.semibold,
-    fontSize: 11,
-    lineHeight: 15,
-    letterSpacing: 0.4,
-    color: colors.textMuted,
-  },
-  amountHero: {
-    fontFamily: fontFamily.extrabold,
-    fontSize: 38,
-    lineHeight: 44,
-    letterSpacing: -1.4,
-    fontVariant: ['tabular-nums'],
-    color: colors.text,
-  },
-  amountLg: {
-    fontFamily: fontFamily.bold,
-    fontSize: 24,
-    lineHeight: 30,
-    letterSpacing: -0.6,
-    fontVariant: ['tabular-nums'],
-    color: colors.text,
-  },
-  amountMd: {
-    fontFamily: fontFamily.semibold,
-    fontSize: 16,
-    lineHeight: 22,
-    letterSpacing: -0.2,
-    fontVariant: ['tabular-nums'],
-    color: colors.text,
-  },
-  amountSm: {
-    fontFamily: fontFamily.medium,
-    fontSize: 13,
-    lineHeight: 18,
-    fontVariant: ['tabular-nums'],
-    color: colors.textMuted,
-  },
-} as const satisfies Record<string, TextStyle>;
+export function createTypography(c: AppColors) {
+  return {
+    hero: {
+      fontFamily: fontFamily.extrabold,
+      fontSize: 36,
+      lineHeight: 42,
+      letterSpacing: -1.2,
+      color: c.text,
+    },
+    h1: {
+      fontFamily: fontFamily.bold,
+      fontSize: 28,
+      lineHeight: 34,
+      letterSpacing: -0.8,
+      color: c.text,
+    },
+    h2: {
+      fontFamily: fontFamily.bold,
+      fontSize: 22,
+      lineHeight: 28,
+      letterSpacing: -0.5,
+      color: c.text,
+    },
+    h3: {
+      fontFamily: fontFamily.semibold,
+      fontSize: 17,
+      lineHeight: 23,
+      letterSpacing: -0.3,
+      color: c.text,
+    },
+    body: {
+      fontFamily: fontFamily.regular,
+      fontSize: 15,
+      lineHeight: 22,
+      color: c.text,
+    },
+    bodyMedium: {
+      fontFamily: fontFamily.medium,
+      fontSize: 15,
+      lineHeight: 22,
+      color: c.text,
+    },
+    bodySemibold: {
+      fontFamily: fontFamily.semibold,
+      fontSize: 15,
+      lineHeight: 22,
+      color: c.text,
+    },
+    caption: {
+      fontFamily: fontFamily.medium,
+      fontSize: 13,
+      lineHeight: 18,
+      color: c.textMuted,
+    },
+    micro: {
+      fontFamily: fontFamily.semibold,
+      fontSize: 11,
+      lineHeight: 15,
+      letterSpacing: 0.4,
+      color: c.textMuted,
+    },
+    amountHero: {
+      fontFamily: fontFamily.extrabold,
+      fontSize: 38,
+      lineHeight: 44,
+      letterSpacing: -1.4,
+      fontVariant: ['tabular-nums'],
+      color: c.text,
+    },
+    amountLg: {
+      fontFamily: fontFamily.bold,
+      fontSize: 24,
+      lineHeight: 30,
+      letterSpacing: -0.6,
+      fontVariant: ['tabular-nums'],
+      color: c.text,
+    },
+    amountMd: {
+      fontFamily: fontFamily.semibold,
+      fontSize: 16,
+      lineHeight: 22,
+      letterSpacing: -0.2,
+      fontVariant: ['tabular-nums'],
+      color: c.text,
+    },
+    amountSm: {
+      fontFamily: fontFamily.medium,
+      fontSize: 13,
+      lineHeight: 18,
+      fontVariant: ['tabular-nums'],
+      color: c.textMuted,
+    },
+  } satisfies Record<string, TextStyle>;
+}
 
+export type AppTypography = ReturnType<typeof createTypography>;
+export const typography = createTypography(darkColors);
 export type TypographyVariant = keyof typeof typography;

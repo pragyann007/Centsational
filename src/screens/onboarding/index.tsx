@@ -17,9 +17,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CategoryIcon, WalletIcon } from '@/components/category-icon';
 import { Numpad } from '@/components/numpad';
 import { TactilePressable } from '@/components/tactile-pressable';
-import { WALLET_TEMPLATES } from '@/constants/categories';
+import { STARTER_CATEGORIES, WALLET_TEMPLATES } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { CategoryId, CurrencyCode, Wallet, WalletType } from '@/types/finance';
 import {
   CURRENCIES,
@@ -30,15 +31,21 @@ import {
 
 const TOTAL_STEPS = 4;
 
-const PRESET_SPENDS: { id: CategoryId; label: string; defaultAmount: string }[] = [
-  { id: 'coffee', label: 'Coffee', defaultAmount: '150' },
-  { id: 'lunch', label: 'Lunch', defaultAmount: '350' },
-  { id: 'bus', label: 'Bus', defaultAmount: '50' },
-];
+const DEFAULT_FIRST_AMOUNTS: Record<string, string> = {
+  coffee: '150',
+  lunch: '350',
+  bus: '50',
+};
+
+const FIRST_SPEND_CATEGORIES = STARTER_CATEGORIES.filter(
+  (c) => c.type === 'expense' || c.type === 'both'
+);
 
 export function OnboardingScreen() {
   const insets = useSafeAreaInsets();
   const { completeOnboarding } = useAppStore();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
 
   const [step, setStep] = useState<number>(1);
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>('NPR');
@@ -205,8 +212,8 @@ export function OnboardingScreen() {
               </View>
               <Text style={styles.heroHeadline}>Money stuff,{'\n'}minus the boring.</Text>
               <Text style={styles.heroSubtext}>
-                Free forever, works offline, and logs a spend in under 5 seconds. No bank logins,
-                no creepy tracking.
+                Every rupee, accounted for. Zero servers, zero data leaks, zero bank logins—just
+                clean local math.
               </Text>
             </View>
 
@@ -387,35 +394,42 @@ export function OnboardingScreen() {
               </Text>
             </View>
 
-            <View style={styles.presetRow}>
-              {PRESET_SPENDS.map((preset) => {
-                const selected = firstCategory === preset.id;
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.presetScroll}
+              contentContainerStyle={styles.presetRow}>
+              {FIRST_SPEND_CATEGORIES.map((cat) => {
+                const selected = firstCategory === cat.id;
                 return (
                   <TactilePressable
-                    key={preset.id}
+                    key={cat.id}
                     haptic="selection"
                     onPress={() => {
-                      setFirstCategory(preset.id);
-                      setFirstAmountRaw(preset.defaultAmount);
+                      setFirstCategory(cat.id);
+                      if (DEFAULT_FIRST_AMOUNTS[cat.id]) {
+                        setFirstAmountRaw(DEFAULT_FIRST_AMOUNTS[cat.id]);
+                      }
                     }}
                     style={[styles.presetChip, selected && styles.presetChipActive]}>
                     <CategoryIcon
-                      categoryId={preset.id}
+                      categoryId={cat.id}
+                      category={cat}
                       size={16}
                       color={selected ? colors.invertedText : colors.text}
                     />
                     <Text
                       style={[styles.presetLabel, selected && styles.presetLabelActive]}>
-                      {preset.label}
+                      {cat.label}
                     </Text>
                   </TactilePressable>
                 );
               })}
-            </View>
+            </ScrollView>
 
             <View style={styles.amountDisplayCard}>
               <Text style={styles.amountEyebrow}>
-                {firstCategory.toUpperCase()} • {currencyCode}
+                {(FIRST_SPEND_CATEGORIES.find((c) => c.id === firstCategory)?.label ?? firstCategory).toUpperCase()} • {currencyCode}
               </Text>
               <Text style={styles.amountBig} selectable>
                 {firstAmountMinor > 0
@@ -455,7 +469,8 @@ export function OnboardingScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -737,17 +752,21 @@ const styles = StyleSheet.create({
     color: colors.text,
     paddingVertical: spacing.xs,
   },
+  presetScroll: {
+    flexGrow: 0,
+  },
   presetRow: {
     flexDirection: 'row',
     gap: spacing.sm,
+    paddingVertical: 2,
   },
   presetChip: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     minHeight: 44,
+    paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
     borderWidth: 1.5,

@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
-import { Bell, BellOff, CalendarCheck, Eye, EyeOff, Flame, RotateCcw, Search, Zap } from 'lucide-react-native';
+import { type Href, router } from 'expo-router';
+import { Bell, BellOff, CalendarCheck, CalendarClock, Check, Eye, EyeOff, Flame, Plus, RotateCcw, Search, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScrollView,
@@ -22,12 +22,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { CategoryIcon, WalletIcon } from '@/components/category-icon';
+import { HelpTooltipButton } from '@/components/help-tooltip';
 import { useQuickAdd } from '@/components/quick-add-sheet';
 import { SearchSheet } from '@/components/search-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TransactionRow } from '@/components/transaction-row';
 import { toLocalDateKey, useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { QuickFavorite, Transaction, Wallet } from '@/types/finance';
 import { formatMinorUnits } from '@/utils/money';
 
@@ -57,6 +59,8 @@ interface TransactionSection {
 
 export function HomeScreen() {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     state,
     lastDeletedTransaction,
@@ -121,12 +125,9 @@ export function HomeScreen() {
 
   const todayKey = toLocalDateKey();
   const isNoSpendToday = state.habits.noSpendDates.includes(todayKey);
-  const dueBill = useMemo(
-    () =>
-      state.remindersEnabled
-        ? state.recurringRules.find((r) => r.active && r.nextDueDate <= todayKey)
-        : undefined,
-    [state.recurringRules, state.remindersEnabled, todayKey]
+  const activeRecurringRules = useMemo(
+    () => state.recurringRules.filter((r) => r.active),
+    [state.recurringRules]
   );
 
   const walletNameMap = useMemo(() => {
@@ -157,9 +158,17 @@ export function HomeScreen() {
       ? Math.min(1, monthSpentMinor / state.monthlyBudgetMinor)
       : 0;
   const isOverBudget =
-    state.monthlyBudgetMinor > 0 && monthSpentMinor > state.monthlyBudgetMinor;
+    state.monthlyBudgetMinor > 0 && monthSpentMinor >= state.monthlyBudgetMinor;
   const isNearBudget =
     state.monthlyBudgetMinor > 0 && budgetRatio >= 0.8 && !isOverBudget;
+  const isWarningBudget =
+    state.monthlyBudgetMinor > 0 && budgetRatio >= 0.6 && budgetRatio < 0.8;
+  const budgetBarColor =
+    isOverBudget || isNearBudget
+      ? colors.danger
+      : isWarningBudget
+      ? colors.warning
+      : colors.positive;
 
   const handleQuickFavorite = (fav: QuickFavorite) => {
     const defaultWallet = state.wallets[0]?.id ?? 'wal-cash';
@@ -181,11 +190,13 @@ export function HomeScreen() {
       {/* Top Bar */}
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
-          <Image
-            source={require('@/images/app-icon-logo-icon-transparent-white.png')}
-            style={styles.brandIcon}
-            contentFit="contain"
-          />
+          <View style={styles.brandIconWrap}>
+            <Image
+              source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+              style={styles.brandIcon}
+              contentFit="contain"
+            />
+          </View>
           <View>
             <Text style={styles.brandName}>Centsational</Text>
             <Text style={styles.greetingText}>{getGreeting()}</Text>
@@ -231,8 +242,16 @@ export function HomeScreen() {
       <View style={styles.heroCard}>
         <View style={styles.heroTopRow}>
           <Text style={styles.heroLabel}>TOTAL STASH</Text>
-          <View style={styles.offlinePill}>
-            <Text style={styles.offlinePillText}>OFFLINE</Text>
+          <View style={styles.offlineBadgeGroup}>
+            <View style={styles.offlinePill}>
+              <Text style={styles.offlinePillText}>LOCAL ONLY</Text>
+            </View>
+            <HelpTooltipButton
+              title="100% Local & Private"
+              body="All your wallets, transactions, and budgets stay strictly on this device. There are zero servers, no cloud sync, and no bank logins."
+              accessibilityLabel="Explain Local Only badge"
+              size={13}
+            />
           </View>
         </View>
 
@@ -301,9 +320,7 @@ export function HomeScreen() {
           <View
             style={[
               styles.progressFill,
-              { width: `${Math.round(budgetRatio * 100)}%` },
-              isNearBudget && { backgroundColor: colors.warning },
-              isOverBudget && { backgroundColor: colors.danger },
+              { width: `${Math.round(budgetRatio * 100)}%`, backgroundColor: budgetBarColor },
             ]}
           />
         </View>
@@ -341,23 +358,56 @@ export function HomeScreen() {
         </View>
       </View>
 
-      {dueBill && (
-        <View style={styles.dueBillBanner}>
-          <View style={styles.flex}>
-            <Text style={styles.dueBillTitle}>{dueBill.title} due</Text>
-            <Text style={styles.dueBillSub}>
-              {formatMinorUnits(dueBill.amountMinor, state.currencyCode, {
-                hidden: state.hideAmounts,
-                omitDecimalsIfZero: true,
-              })}
-            </Text>
+      {activeRecurringRules.length > 0 && (
+        <View style={styles.sectionBlock}>
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleRow}>
+              <CalendarClock size={14} color={colors.text} strokeWidth={2.2} />
+              <Text style={styles.sectionHeading}>RECURRING &amp; BILLS</Text>
+            </View>
+            <Text style={styles.sectionHint}>One-tap mark</Text>
           </View>
-          <TactilePressable
-            haptic="medium"
-            onPress={() => markRecurringPaid(dueBill.id)}
-            style={styles.markPaidBtn}>
-            <Text style={styles.markPaidText}>Mark Paid</Text>
-          </TactilePressable>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.favoritesStrip}>
+            {activeRecurringRules.map((rule) => {
+              const isIncome = rule.type === 'income';
+              const accentColor = isIncome ? colors.positive : colors.danger;
+              const accentBg = isIncome ? colors.positiveBg : colors.dangerBg;
+              return (
+                <View
+                  key={rule.id}
+                  style={[
+                    styles.recurringChip,
+                    { borderColor: accentColor, backgroundColor: accentBg },
+                  ]}>
+                  <View style={styles.recurringMeta}>
+                    <Text style={[styles.favLabel, { color: accentColor }]} numberOfLines={1}>
+                      {rule.title}
+                    </Text>
+                    <Text style={[styles.favAmount, { color: accentColor }]}>
+                      {formatMinorUnits(rule.amountMinor, state.currencyCode, {
+                        hidden: state.hideAmounts,
+                        omitDecimalsIfZero: true,
+                      })}{' '}
+                      • {rule.nextDueDate}
+                    </Text>
+                  </View>
+                  <TactilePressable
+                    haptic="medium"
+                    onPress={() => markRecurringPaid(rule.id)}
+                    style={[styles.markPaidBtn, { backgroundColor: accentColor }]}>
+                    <Check size={12} color={colors.invertedText} strokeWidth={2.8} />
+                    <Text style={styles.markPaidText}>
+                      {isIncome ? 'Mark Received' : 'Mark Paid'}
+                    </Text>
+                  </TactilePressable>
+                </View>
+              );
+            })}
+          </ScrollView>
         </View>
       )}
 
@@ -367,8 +417,20 @@ export function HomeScreen() {
           <View style={styles.sectionTitleRow}>
             <Zap size={14} color={colors.text} strokeWidth={2.4} />
             <Text style={styles.sectionHeading}>QUICK TAP</Text>
+            <HelpTooltipButton
+              title="Quick Tap"
+              body="Tap any chip to log a frequent spend in one tap. Long-press to tweak the amount first, or tap Add to pin more categories."
+              accessibilityLabel="Explain Quick Tap"
+              size={13}
+            />
           </View>
-          <Text style={styles.sectionHint}>Tap to log • Hold to edit</Text>
+          <TactilePressable
+            onPress={() => router.push('/categories' as Href)}
+            hitSlop={8}
+            style={styles.manageQuickBtn}>
+            <Plus size={12} color={colors.invertedText} strokeWidth={2.6} />
+            <Text style={styles.manageQuickText}>Manage</Text>
+          </TactilePressable>
         </View>
 
         <ScrollView
@@ -431,7 +493,7 @@ export function HomeScreen() {
     ({ section }: { section: TransactionSection }) => (
       <Text style={styles.dayHeader}>{section.title}</Text>
     ),
-    []
+    [styles.dayHeader]
   );
 
   const renderItem = useCallback(
@@ -459,6 +521,7 @@ export function HomeScreen() {
       state.categories,
       state.currencyCode,
       state.hideAmounts,
+      styles.rowWrap,
       walletNameMap,
     ]
   );
@@ -485,7 +548,7 @@ export function HomeScreen() {
         </TactilePressable>
       </View>
     ),
-    [openQuickAdd]
+    [openQuickAdd, styles.emptyBold, styles.emptyBody, styles.emptyCard, styles.emptyCta, styles.emptyCtaText, styles.emptyLogo, styles.emptyTitle]
   );
 
   return (
@@ -533,7 +596,8 @@ export function HomeScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -556,10 +620,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.sm,
   },
-  brandIcon: {
+  brandIconWrap: {
     width: 34,
     height: 34,
     borderRadius: radius.sm,
+    backgroundColor: '#0B0D12',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 3,
+  },
+  brandIcon: {
+    width: '100%',
+    height: '100%',
   },
   brandName: {
     fontFamily: fontFamily.bold,
@@ -603,6 +675,11 @@ const styles = StyleSheet.create({
   heroLabel: {
     ...typography.micro,
     letterSpacing: 1,
+  },
+  offlineBadgeGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   offlinePill: {
     paddingHorizontal: 8,
@@ -893,16 +970,48 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
     color: colors.textMuted,
   },
+  recurringChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    minHeight: 48,
+    paddingLeft: spacing.md,
+    paddingRight: spacing.sm,
+    paddingVertical: 6,
+    borderRadius: radius.lg,
+    borderWidth: 1,
+  },
+  recurringMeta: {
+    gap: 2,
+    maxWidth: 150,
+  },
+  manageQuickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 28,
+    paddingHorizontal: spacing.sm,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+  },
+  manageQuickText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 11,
+    color: colors.invertedText,
+  },
   markPaidBtn: {
-    minHeight: 36,
-    paddingHorizontal: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 32,
+    paddingHorizontal: spacing.sm,
     borderRadius: radius.pill,
     backgroundColor: colors.invertedBg,
     justifyContent: 'center',
   },
   markPaidText: {
     fontFamily: fontFamily.bold,
-    fontSize: 12,
+    fontSize: 11,
     color: colors.invertedText,
   },
 });

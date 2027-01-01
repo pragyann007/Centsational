@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { getCategoryMeta } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import { formatMinorUnits } from '@/utils/money';
 
 interface TrashBinSheetProps {
@@ -16,6 +17,8 @@ interface TrashBinSheetProps {
 
 export function TrashBinSheet({ visible, onClose }: TrashBinSheetProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, restoreFromTrash, purgeFromTrash, emptyTrash } = useAppStore();
 
   return (
@@ -64,14 +67,22 @@ export function TrashBinSheet({ visible, onClose }: TrashBinSheetProps) {
           renderItem={({ item }) => {
             const tx = item.transaction;
             const cat = getCategoryMeta(tx.categoryId, state.categories);
+            const amountColor =
+              tx.type === 'income'
+                ? colors.positive
+                : tx.type === 'expense'
+                ? colors.danger
+                : colors.textMuted;
             return (
               <View style={styles.row}>
                 <View style={styles.rowInfo}>
                   <Text style={styles.rowTitle}>{cat.label}</Text>
                   <Text style={styles.rowSub}>
-                    {formatMinorUnits(tx.amountMinor, state.currencyCode, {
-                      hidden: state.hideAmounts,
-                    })}{' '}
+                    <Text style={[styles.rowAmount, { color: amountColor }]}>
+                      {formatMinorUnits(tx.amountMinor, state.currencyCode, {
+                        hidden: state.hideAmounts,
+                      })}
+                    </Text>{' '}
                     • Deleted {new Date(item.deletedAt).toLocaleDateString()}
                   </Text>
                 </View>
@@ -100,7 +111,8 @@ export function TrashBinSheet({ visible, onClose }: TrashBinSheetProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -186,6 +198,11 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.regular,
     fontSize: 12,
     color: colors.textMuted,
+  },
+  rowAmount: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   rowActions: {
     flexDirection: 'row',

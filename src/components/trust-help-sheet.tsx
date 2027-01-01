@@ -13,7 +13,8 @@ import { Linking, Modal, ScrollView, Share, StyleSheet, Text, View } from 'react
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { TactilePressable } from '@/components/tactile-pressable';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 
 interface TrustHelpSheetProps {
   visible: boolean;
@@ -37,6 +38,8 @@ const FAQ_ITEMS = [
 
 export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
 
   const handleSendFeedback = async () => {
     const subject = encodeURIComponent('Centsational Feedback');
@@ -171,7 +174,8 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,

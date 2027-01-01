@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics';
-import { CalendarClock, Check, Plus, Trash2, X } from 'lucide-react-native';
+import { Calendar, CalendarClock, Check, Plus, Trash2, X } from 'lucide-react-native';
 import React, { useState } from 'react';
 import {
   FlatList,
@@ -11,9 +11,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { DatePickerModal } from '@/components/date-picker-modal';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { toLocalDateKey, useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { RecurringCadence } from '@/types/finance';
 import { formatMinorUnits, parseMajorToMinor } from '@/utils/money';
 
@@ -24,6 +26,8 @@ interface RecurringSheetProps {
 
 export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, addRecurringRule, markRecurringPaid, deleteRecurringRule } = useAppStore();
 
   const [adding, setAdding] = useState(false);
@@ -32,6 +36,7 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
   const [type, setType] = useState<'expense' | 'income'>('expense');
   const [cadence, setCadence] = useState<RecurringCadence>('monthly');
   const [dueDate, setDueDate] = useState(toLocalDateKey());
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
 
   const handleAdd = () => {
     const amountMinor = parseMajorToMinor(amountStr, state.currencyCode);
@@ -133,13 +138,12 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
                 placeholderTextColor={colors.textSubtle}
                 style={[styles.input, styles.flex]}
               />
-              <TextInput
-                value={dueDate}
-                onChangeText={setDueDate}
-                placeholder="YYYY-MM-DD"
-                placeholderTextColor={colors.textSubtle}
-                style={[styles.input, styles.dateInput]}
-              />
+              <TactilePressable
+                onPress={() => setDatePickerOpen(true)}
+                style={styles.datePickerBtn}>
+                <Calendar size={15} color={colors.textMuted} />
+                <Text style={styles.datePickerText}>{dueDate}</Text>
+              </TactilePressable>
               <TactilePressable onPress={handleAdd} style={styles.confirmBtn}>
                 <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
               </TactilePressable>
@@ -160,48 +164,66 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
               </Text>
             </View>
           }
-          renderItem={({ item }) => (
-            <View style={styles.ruleRow}>
-              <View style={styles.flex}>
-                <Text style={styles.ruleTitle}>{item.title}</Text>
-                <Text style={styles.ruleSub}>
-                  {formatMinorUnits(item.amountMinor, state.currencyCode, {
-                    hidden: state.hideAmounts,
-                    omitDecimalsIfZero: true,
-                  })}{' '}
-                  • {item.cadence} • Next {item.nextDueDate}
-                </Text>
+          renderItem={({ item }) => {
+            const isIncome = item.type === 'income';
+            const accentColor = isIncome ? colors.positive : colors.danger;
+            const accentBg = isIncome ? colors.positiveBg : colors.dangerBg;
+            return (
+              <View style={[styles.ruleRow, { borderColor: accentColor, backgroundColor: accentBg }]}>
+                <View style={styles.flex}>
+                  <Text style={[styles.ruleTitle, { color: accentColor }]}>{item.title}</Text>
+                  <Text style={styles.ruleSub}>
+                    <Text style={{ color: accentColor, fontFamily: fontFamily.bold }}>
+                      {formatMinorUnits(item.amountMinor, state.currencyCode, {
+                        hidden: state.hideAmounts,
+                        omitDecimalsIfZero: true,
+                      })}
+                    </Text>
+                    {' '}• {item.cadence} • Next {item.nextDueDate}
+                  </Text>
+                </View>
+
+                <TactilePressable
+                  onPress={() => {
+                    if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+                      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+                        () => {}
+                      );
+                    }
+                    markRecurringPaid(item.id);
+                  }}
+                  style={[styles.paidBtn, { backgroundColor: accentColor }]}>
+                  <Check size={14} color={colors.invertedText} strokeWidth={2.5} />
+                  <Text style={styles.paidBtnText}>
+                    {isIncome ? 'Mark Received' : 'Mark Paid'}
+                  </Text>
+                </TactilePressable>
+
+                <TactilePressable
+                  onPress={() => deleteRecurringRule(item.id)}
+                  hitSlop={8}
+                  style={styles.delBtn}>
+                  <Trash2 size={16} color={colors.textMuted} />
+                </TactilePressable>
               </View>
+            );
+          }}
+        />
 
-              <TactilePressable
-                onPress={() => {
-                  if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
-                    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-                      () => {}
-                    );
-                  }
-                  markRecurringPaid(item.id);
-                }}
-                style={styles.paidBtn}>
-                <Check size={14} color={colors.invertedText} strokeWidth={2.5} />
-                <Text style={styles.paidBtnText}>Mark Paid</Text>
-              </TactilePressable>
-
-              <TactilePressable
-                onPress={() => deleteRecurringRule(item.id)}
-                hitSlop={8}
-                style={styles.delBtn}>
-                <Trash2 size={16} color={colors.textMuted} />
-              </TactilePressable>
-            </View>
-          )}
+        <DatePickerModal
+          visible={datePickerOpen}
+          value={dueDate}
+          title="Next Due Date"
+          onSelect={setDueDate}
+          onClose={() => setDatePickerOpen(false)}
         />
       </View>
     </Modal>
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -297,8 +319,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text,
   },
-  dateInput: {
-    width: 112,
+  datePickerBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.sm,
+    minHeight: 44,
+  },
+  datePickerText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+    color: colors.text,
   },
   inlineRow: {
     flexDirection: 'row',

@@ -2,22 +2,27 @@ import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import {
   Bell,
+  Calendar,
   CalendarClock,
   Check,
   ChevronRight,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FolderCog,
   HelpCircle,
+  Moon,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Sun,
   Trash2,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  Linking,
   ScrollView,
   Share,
   StyleSheet,
@@ -31,6 +36,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AccountDetailSheet } from '@/components/account-detail-sheet';
 import { WalletIcon } from '@/components/category-icon';
 import { CategoryManagerSheet } from '@/components/category-manager-sheet';
+import { CurrencyPickerModal } from '@/components/currency-picker-modal';
+import { DatePickerModal } from '@/components/date-picker-modal';
 import { ExportSheet } from '@/components/export-sheet';
 import { RecurringSheet } from '@/components/recurring-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
@@ -38,13 +45,16 @@ import { TrashBinSheet } from '@/components/trash-bin-sheet';
 import { TrustHelpSheet } from '@/components/trust-help-sheet';
 import { WALLET_TEMPLATES } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { Wallet, WalletType } from '@/types/finance';
-import { CURRENCIES, formatMinorUnits, parseMajorToMinor } from '@/utils/money';
+import { formatMinorUnits, parseMajorToMinor } from '@/utils/money';
 import { syncSmartDailyReminder } from '@/utils/reminders';
 
 export function MoreScreen() {
   const insets = useSafeAreaInsets();
+  const { colors, isDark, toggleThemeMode } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     state,
     toggleHideAmounts,
@@ -76,6 +86,8 @@ export function MoreScreen() {
   const [recurringOpen, setRecurringOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [trustHelpOpen, setTrustHelpOpen] = useState(false);
+  const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
+  const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
 
   const { assets, liabilities } = useMemo(() => {
     const assetList: Wallet[] = [];
@@ -137,10 +149,10 @@ export function MoreScreen() {
     }
   };
 
-  const handleCycleCurrency = () => {
-    const idx = CURRENCIES.findIndex((c) => c.code === state.currencyCode);
-    const next = CURRENCIES[(idx + 1) % CURRENCIES.length];
-    setCurrency(next.code);
+  const handleOpenLink = (url: string) => {
+    Linking.openURL(url).catch(() => {
+      Alert.alert('Could not open link', url);
+    });
   };
 
   const handleReset = () => {
@@ -171,12 +183,14 @@ export function MoreScreen() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
       <View style={styles.brandHeader}>
-        <Image
-          source={require('@/images/app-icon-logo-icon-transparent-white.png')}
-          style={styles.brandHeaderIcon}
-          contentFit="contain"
-          cachePolicy="memory-disk"
-        />
+        <View style={styles.brandHeaderIconWrap}>
+          <Image
+            source={require('@/images/app-icon-logo-icon-transparent-white.png')}
+            style={styles.brandHeaderIcon}
+            contentFit="contain"
+            cachePolicy="memory-disk"
+          />
+        </View>
         <View>
           <Text style={styles.title}>More</Text>
           <Text style={styles.subtitle}>Accounts, IOUs, categories &amp; local backup</Text>
@@ -220,7 +234,7 @@ export function MoreScreen() {
             <TextInput
               value={walletName}
               onChangeText={setWalletName}
-              placeholder="Account name (e.g. Khalti, Visa)"
+              placeholder="Account name (e.g. Digital Wallet, Visa)"
               placeholderTextColor={colors.textSubtle}
               style={styles.input}
             />
@@ -328,13 +342,18 @@ export function MoreScreen() {
               placeholderTextColor={colors.textSubtle}
               style={styles.input}
             />
-            <TextInput
-              value={ledgerDueDate}
-              onChangeText={setLedgerDueDate}
-              placeholder="Due date (optional, e.g. 2027-01-15)"
-              placeholderTextColor={colors.textSubtle}
-              style={styles.input}
-            />
+            <TactilePressable
+              onPress={() => setDueDatePickerOpen(true)}
+              style={styles.datePickerRow}>
+              <Calendar size={17} color={colors.textMuted} strokeWidth={2} />
+              <Text
+                style={[
+                  styles.datePickerText,
+                  !ledgerDueDate && { color: colors.textSubtle },
+                ]}>
+                {ledgerDueDate ? `Due ${ledgerDueDate}` : 'Pick due date (optional)'}
+              </Text>
+            </TactilePressable>
             <View style={styles.inlineRow}>
               <TextInput
                 value={ledgerAmount}
@@ -380,7 +399,14 @@ export function MoreScreen() {
                         ]}>
                         {entry.person}
                       </Text>
-                      <Text style={styles.rowSub}>
+                      <Text
+                        style={[
+                          styles.rowSub,
+                          !entry.settled && {
+                            color: entry.direction === 'lent' ? colors.positive : colors.danger,
+                            fontFamily: fontFamily.semibold,
+                          },
+                        ]}>
                         {entry.direction === 'lent' ? 'Owes you' : 'You owe'}
                         {entry.paidMinor > 0 && !entry.settled
                           ? ` • Paid ${formatMinorUnits(entry.paidMinor, state.currencyCode, {
@@ -394,7 +420,9 @@ export function MoreScreen() {
                     <Text
                       style={[
                         styles.rowAmount,
-                        entry.direction === 'lent' && { color: colors.positive },
+                        {
+                          color: entry.direction === 'lent' ? colors.positive : colors.danger,
+                        },
                         entry.settled && styles.settledText,
                       ]}>
                       {formatMinorUnits(remainingMinor, state.currencyCode, {
@@ -442,6 +470,26 @@ export function MoreScreen() {
         <Text style={styles.eyebrow}>SETTINGS &amp; DATA</Text>
         <View style={styles.card}>
           <View style={styles.rowItem}>
+            <View style={styles.rowLeft}>
+              {isDark ? (
+                <Moon size={18} color={colors.text} strokeWidth={2} />
+              ) : (
+                <Sun size={18} color={colors.text} strokeWidth={2} />
+              )}
+              <View>
+                <Text style={styles.rowTitle}>Appearance</Text>
+                <Text style={styles.rowSub}>{isDark ? 'Dark mode' : 'Light mode'}</Text>
+              </View>
+            </View>
+            <Switch
+              value={!isDark}
+              onValueChange={toggleThemeMode}
+              trackColor={{ false: colors.borderStrong, true: colors.invertedBg }}
+              thumbColor={!isDark ? colors.invertedText : colors.text}
+            />
+          </View>
+
+          <View style={[styles.rowItem, styles.rowDivider]}>
             <View style={styles.rowLeft}>
               {state.hideAmounts ? (
                 <EyeOff size={18} color={colors.text} strokeWidth={2} />
@@ -514,7 +562,7 @@ export function MoreScreen() {
           </TactilePressable>
 
           <TactilePressable
-            onPress={handleCycleCurrency}
+            onPress={() => setCurrencyPickerOpen(true)}
             style={[styles.rowItem, styles.rowDivider]}>
             <View style={styles.rowLeft}>
               <RefreshCw size={18} color={colors.text} strokeWidth={2} />
@@ -577,6 +625,56 @@ export function MoreScreen() {
         </View>
       </View>
 
+      {/* About Us */}
+      <View style={styles.sectionBlock}>
+        <Text style={styles.eyebrow}>ABOUT US</Text>
+        <View style={styles.card}>
+          <Text style={styles.aboutStudioTitle}>Qortello</Text>
+          <Text style={styles.aboutStudioBody}>
+            Qortello is an independent product studio building fast, offline-first tools—starting
+            with Centsational.
+          </Text>
+
+          <Text style={styles.subGroupLabel}>FOUNDERS</Text>
+
+          <TactilePressable
+            onPress={() => handleOpenLink('https://instagram.com/not_pragyann/')}
+            style={styles.rowItem}>
+            <View>
+              <Text style={styles.rowTitle}>Pragyan Thapaliya</Text>
+              <Text style={styles.rowSub}>@not_pragyann • Instagram</Text>
+            </View>
+            <ExternalLink size={16} color={colors.textMuted} />
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={() => handleOpenLink('https://www.instagram.com/utsav_bhatta_01/')}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View>
+              <Text style={styles.rowTitle}>Utsav Bhatta</Text>
+              <Text style={styles.rowSub}>@utsav_bhatta_01 • Instagram</Text>
+            </View>
+            <ExternalLink size={16} color={colors.textMuted} />
+          </TactilePressable>
+        </View>
+      </View>
+
+      <CurrencyPickerModal
+        visible={currencyPickerOpen}
+        selectedCode={state.currencyCode}
+        onSelect={setCurrency}
+        onClose={() => setCurrencyPickerOpen(false)}
+      />
+
+      <DatePickerModal
+        visible={dueDatePickerOpen}
+        value={ledgerDueDate || undefined}
+        title="IOU Due Date"
+        onSelect={setLedgerDueDate}
+        onClear={() => setLedgerDueDate('')}
+        onClose={() => setDueDatePickerOpen(false)}
+      />
+
       <RecurringSheet
         visible={recurringOpen}
         onClose={() => setRecurringOpen(false)}
@@ -610,7 +708,8 @@ export function MoreScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -630,9 +729,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
   },
+  brandHeaderIconWrap: {
+    width: 40,
+    height: 30,
+    borderRadius: radius.sm,
+    backgroundColor: '#0B0D12',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
   brandHeaderIcon: {
-    width: 36,
-    height: 22,
+    width: 32,
+    height: 20,
   },
   subtitle: {
     ...typography.caption,
@@ -824,6 +932,30 @@ const styles = StyleSheet.create({
     borderColor: colors.borderStrong,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  datePickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    minHeight: 44,
+  },
+  datePickerText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 14,
+    fontVariant: ['tabular-nums'],
+    color: colors.text,
+  },
+  aboutStudioTitle: {
+    ...typography.h3,
+  },
+  aboutStudioBody: {
+    ...typography.body,
+    color: colors.textSecondary,
   },
   settleAllText: {
     fontFamily: fontFamily.bold,

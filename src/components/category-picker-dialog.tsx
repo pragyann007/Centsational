@@ -12,9 +12,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { TactilePressable } from '@/components/tactile-pressable';
-import { CATEGORY_EMOJIS } from '@/constants/categories';
+import {
+  CATEGORY_EMOJIS,
+  EXPENSE_CATEGORY_COLOR,
+  INCOME_CATEGORY_COLOR,
+} from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { CategoryId, CategoryMeta } from '@/types/finance';
 
 interface CategoryPickerDialogProps {
@@ -38,6 +43,8 @@ export function CategoryPickerDialog({
   onClose,
 }: CategoryPickerDialogProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, addCategory } = useAppStore();
 
   const [mode, setMode] = useState<'expense' | 'income'>(initialMode);
@@ -81,7 +88,7 @@ export function CategoryPickerDialog({
       group: 'Custom',
       iconName: 'tag',
       emoji: customEmoji,
-      color: '#FFFFFF',
+      color: mode === 'income' ? INCOME_CATEGORY_COLOR : EXPENSE_CATEGORY_COLOR,
     });
     setCustomName('');
     setCreating(false);
@@ -243,7 +250,8 @@ export function CategoryPickerDialog({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,

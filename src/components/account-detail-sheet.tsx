@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { WalletIcon } from '@/components/category-icon';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { Wallet } from '@/types/finance';
 import { formatMinorUnits, minorToInputString, parseMajorToMinor } from '@/utils/money';
 
@@ -17,6 +18,8 @@ interface AccountDetailSheetProps {
 
 function AccountDetailForm({ wallet, onClose }: { wallet: Wallet; onClose: () => void }) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, updateWallet } = useAppStore();
 
   const [name, setName] = useState(wallet.name);
@@ -177,7 +180,8 @@ export function AccountDetailSheet({ wallet, onClose }: AccountDetailSheetProps)
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,

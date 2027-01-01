@@ -14,7 +14,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { TransactionRow } from '@/components/transaction-row';
 import { useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing } from '@/theme';
+import { type AppColors, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { CategoryId, Transaction, TransactionType } from '@/types/finance';
 import { formatMinorUnits, parseMajorToMinor } from '@/utils/money';
 
@@ -26,6 +27,8 @@ interface SearchSheetProps {
 
 export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, deleteTransaction, duplicateTransaction } = useAppStore();
 
   const [query, setQuery] = useState('');
@@ -269,7 +272,8 @@ export function SearchSheet({ visible, onClose, onEdit }: SearchSheetProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,

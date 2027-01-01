@@ -10,7 +10,7 @@ import {
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle, Defs, LinearGradient, Path, Polyline, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, G, LinearGradient, Path, Polyline, Stop } from 'react-native-svg';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { ExportSheet } from '@/components/export-sheet';
@@ -18,7 +18,8 @@ import { useQuickAdd } from '@/components/quick-add-sheet';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { getCategoryMeta } from '@/constants/categories';
 import { toLocalDateKey, useAppStore } from '@/store/app-store';
-import { colors, fontFamily, radius, spacing, typography } from '@/theme';
+import { type AppColors, type AppTypography, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { CategoryId, Transaction } from '@/types/finance';
 import {
   aggregatePeriodStats,
@@ -33,7 +34,7 @@ import {
 } from '@/utils/analytics';
 import { formatMinorUnits } from '@/utils/money';
 
-const MONO_SHADES = ['#FFFFFF', '#D4D4D8', '#A1A1AA', '#71717A', '#52525B', '#3F3F46'];
+const RED_SHADES = ['#F87171', '#EF4444', '#DC2626', '#FCA5A5', '#B91C1C', '#991B1B'];
 const WEEKDAY_HEADERS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
 const PERIOD_OPTIONS: { id: StatsPeriod; label: string }[] = [
@@ -62,6 +63,8 @@ function formatCompactNet(amountMinor: number, currencyCode: string, hidden: boo
 
 export function StatsScreen() {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const { state, totalBalanceMinor } = useAppStore();
   const { openQuickAdd } = useQuickAdd();
 
@@ -181,9 +184,11 @@ export function StatsScreen() {
   };
 
   // Donut geometry
-  const donutSize = 136;
+  const donutSize = 144;
   const strokeWidth = 16;
-  const r = (donutSize - strokeWidth) / 2;
+  const donutPad = 4;
+  const donutCenterCoord = donutSize / 2;
+  const r = (donutSize - strokeWidth - donutPad * 2) / 2;
   const circumference = 2 * Math.PI * r;
 
   const donutSegments = useMemo(() => {
@@ -206,7 +211,7 @@ export function StatsScreen() {
         ...acc,
         {
           categoryId: item.categoryId,
-          color: MONO_SHADES[idx % MONO_SHADES.length],
+          color: RED_SHADES[idx % RED_SHADES.length],
           segLength,
           dashOffset: -prevOffset,
         },
@@ -470,7 +475,7 @@ export function StatsScreen() {
         </View>
 
         <View style={styles.flowRow}>
-          <Text style={styles.flowLabel}>In</Text>
+          <Text style={[styles.flowLabel, { color: colors.positive }]}>In</Text>
           <View style={styles.flowTrack}>
             <View
               style={[
@@ -479,7 +484,7 @@ export function StatsScreen() {
               ]}
             />
           </View>
-          <Text style={styles.flowAmount} selectable>
+          <Text style={[styles.flowAmount, { color: colors.positive }]} selectable>
             {formatMinorUnits(stats.totalIncomeMinor, state.currencyCode, {
               hidden: state.hideAmounts,
               omitDecimalsIfZero: true,
@@ -488,7 +493,7 @@ export function StatsScreen() {
         </View>
 
         <View style={styles.flowRow}>
-          <Text style={styles.flowLabel}>Out</Text>
+          <Text style={[styles.flowLabel, { color: colors.danger }]}>Out</Text>
           <View style={styles.flowTrack}>
             <View
               style={[
@@ -497,7 +502,7 @@ export function StatsScreen() {
               ]}
             />
           </View>
-          <Text style={styles.flowAmount} selectable>
+          <Text style={[styles.flowAmount, { color: colors.danger }]} selectable>
             {formatMinorUnits(stats.totalExpenseMinor, state.currencyCode, {
               hidden: state.hideAmounts,
               omitDecimalsIfZero: true,
@@ -572,39 +577,43 @@ export function StatsScreen() {
           </Text>
         ) : (
           <View style={styles.donutSection}>
-            <View style={styles.donutWrap}>
-              <Svg width={donutSize} height={donutSize}>
+            <View style={[styles.donutWrap, { width: donutSize, height: donutSize }]}>
+              <Svg
+                width={donutSize}
+                height={donutSize}
+                viewBox={`0 0 ${donutSize} ${donutSize}`}>
                 <Circle
-                  cx={donutSize / 2}
-                  cy={donutSize / 2}
+                  cx={donutCenterCoord}
+                  cy={donutCenterCoord}
                   r={r}
                   stroke={colors.border}
                   strokeWidth={strokeWidth}
                   fill="none"
                 />
-                {donutSegments.map((seg) => {
-                  const isDimmed =
-                    selectedCategoryId !== null && selectedCategoryId !== seg.categoryId;
-                  return (
-                    <Circle
-                      key={seg.categoryId}
-                      cx={donutSize / 2}
-                      cy={donutSize / 2}
-                      r={r}
-                      stroke={seg.color}
-                      strokeOpacity={isDimmed ? 0.25 : 1}
-                      strokeWidth={
-                        selectedCategoryId === seg.categoryId ? strokeWidth + 3 : strokeWidth
-                      }
-                      strokeDasharray={`${seg.segLength} ${circumference}`}
-                      strokeDashoffset={seg.dashOffset}
-                      rotation={-90}
-                      origin={`${donutSize / 2}, ${donutSize / 2}`}
-                      fill="none"
-                      onPress={() => handleSelectCategory(seg.categoryId)}
-                    />
-                  );
-                })}
+                <G rotation={-90} origin={`${donutCenterCoord}, ${donutCenterCoord}`}>
+                  {donutSegments.map((seg) => {
+                    const isDimmed =
+                      selectedCategoryId !== null && selectedCategoryId !== seg.categoryId;
+                    return (
+                      <Circle
+                        key={seg.categoryId}
+                        cx={donutCenterCoord}
+                        cy={donutCenterCoord}
+                        r={r}
+                        stroke={seg.color}
+                        strokeOpacity={isDimmed ? 0.25 : 1}
+                        strokeWidth={
+                          selectedCategoryId === seg.categoryId ? strokeWidth + 3 : strokeWidth
+                        }
+                        strokeLinecap="butt"
+                        strokeDasharray={`${seg.segLength} ${Math.max(0, circumference - seg.segLength)}`}
+                        strokeDashoffset={seg.dashOffset}
+                        fill="none"
+                        onPress={() => handleSelectCategory(seg.categoryId)}
+                      />
+                    );
+                  })}
+                </G>
               </Svg>
               <View style={styles.donutCenter} pointerEvents="none">
                 <Text style={styles.donutTotalLabel}>
@@ -644,7 +653,7 @@ export function StatsScreen() {
                     <View
                       style={[
                         styles.catDot,
-                        { backgroundColor: MONO_SHADES[idx % MONO_SHADES.length] },
+                        { backgroundColor: RED_SHADES[idx % RED_SHADES.length] },
                       ]}
                     />
                     <CategoryIcon
@@ -738,15 +747,15 @@ export function StatsScreen() {
               preserveAspectRatio="none">
               <Defs>
                 <LinearGradient id="nwGrad" x1="0" y1="0" x2="0" y2="1">
-                  <Stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.18" />
-                  <Stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+                  <Stop offset="0%" stopColor={colors.text} stopOpacity="0.18" />
+                  <Stop offset="100%" stopColor={colors.text} stopOpacity="0" />
                 </LinearGradient>
               </Defs>
               <Path d={trendGeometry.areaPath} fill="url(#nwGrad)" />
               <Polyline
                 points={trendGeometry.linePoints}
                 fill="none"
-                stroke="#FFFFFF"
+                stroke={colors.text}
                 strokeWidth="2.2"
                 strokeLinejoin="round"
                 strokeLinecap="round"
@@ -791,6 +800,8 @@ function DrillTransactionRow({
   hideAmounts,
   onPress,
 }: DrillTransactionRowProps) {
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const cat = getCategoryMeta(tx.categoryId, categories);
   const dateLabel = toLocalDateKey(new Date(tx.createdAt));
   const isIncome = tx.type === 'income';
@@ -812,7 +823,7 @@ function DrillTransactionRow({
       <Text
         style={[
           styles.drillAmount,
-          isIncome && { color: colors.positive },
+          !isTransfer && { color: isIncome ? colors.positive : colors.danger },
         ]}>
         {formatMinorUnits(
           isTransfer ? tx.amountMinor : isIncome ? tx.amountMinor : -tx.amountMinor,
@@ -824,7 +835,8 @@ function DrillTransactionRow({
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors, typography: AppTypography) =>
+  StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: colors.black,
@@ -992,7 +1004,7 @@ const styles = StyleSheet.create({
   flowFillExpense: {
     height: '100%',
     borderRadius: radius.pill,
-    backgroundColor: colors.text,
+    backgroundColor: colors.danger,
   },
   flowFillMuted: {
     height: '100%',
@@ -1031,6 +1043,7 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     alignItems: 'center',
     justifyContent: 'center',
+    aspectRatio: 1,
   },
   donutCenter: {
     position: 'absolute',

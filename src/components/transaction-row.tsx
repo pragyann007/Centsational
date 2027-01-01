@@ -14,7 +14,8 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { CategoryIcon } from '@/components/category-icon';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { getCategoryMeta, REACTIONS } from '@/constants/categories';
-import { colors, fontFamily, radius, spacing } from '@/theme';
+import { type AppColors, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { CategoryMeta, CurrencyCode, Transaction } from '@/types/finance';
 import { formatMinorUnits } from '@/utils/money';
 
@@ -43,6 +44,8 @@ function TransactionRowComponent({
   onDelete,
   onDuplicate,
 }: TransactionRowProps) {
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const translateX = useSharedValue(0);
   const cat = getCategoryMeta(transaction.categoryId, categories);
   const isTransfer = transaction.type === 'transfer';
@@ -179,7 +182,8 @@ function TransactionRowComponent({
 
 export const TransactionRow = memo(TransactionRowComponent);
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   wrapper: {
     position: 'relative',
     overflow: 'hidden',
@@ -261,7 +265,7 @@ const styles = StyleSheet.create({
     fontFamily: fontFamily.bold,
     fontSize: 15,
     fontVariant: ['tabular-nums'],
-    color: colors.text,
+    color: colors.danger,
   },
   amountIncome: {
     color: colors.positive,

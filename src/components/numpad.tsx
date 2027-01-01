@@ -3,7 +3,8 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { TactilePressable } from '@/components/tactile-pressable';
-import { colors, fontFamily, radius, spacing } from '@/theme';
+import { type AppColors, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 
 interface NumpadProps {
   value: string;
@@ -32,6 +33,8 @@ const DISPLAY_LABEL: Record<string, string> = {
 };
 
 export function Numpad({ value, onChange, showOperators = true, compact = false }: NumpadProps) {
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const rows = showOperators ? FULL_ROWS : COMPACT_ROWS;
 
   const handleKey = (key: string) => {
@@ -110,7 +113,8 @@ export function Numpad({ value, onChange, showOperators = true, compact = false 
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   grid: {
     gap: spacing.sm,
   },

@@ -35,7 +35,8 @@ import { TactilePressable } from '@/components/tactile-pressable';
 import { REACTIONS } from '@/constants/categories';
 import { useAppStore } from '@/store/app-store';
 import { persistReceiptImage } from '@/utils/receipts';
-import { colors, fontFamily, radius, spacing } from '@/theme';
+import { type AppColors, fontFamily, radius, spacing } from '@/theme';
+import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type {
   CategoryId,
   ReactionId,
@@ -79,6 +80,8 @@ type DisclosurePanel = 'split' | 'tags' | 'note' | 'date' | 'mood' | null;
 
 export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const insets = useSafeAreaInsets();
+  const { colors } = useAppTheme();
+  const styles = useThemedStyles(createStyles);
   const {
     state,
     addTransaction,
@@ -933,7 +936,8 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (colors: AppColors) =>
+  StyleSheet.create({
   flex: {
     flex: 1,
   },
