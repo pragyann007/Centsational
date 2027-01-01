@@ -7,11 +7,6 @@
     "icon": "./images/app-icon-logo-icon-only.png",
     "scheme": "centsational",
     "userInterfaceStyle": "dark",
-    "splash": {
-      "image": "./images/app-main-full-logo-white-transparent.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#040507"
-    },
     "ios": {
       "icon": "./images/app-icon-logo-icon-only.png"
     },

@@ -1,5 +1,5 @@
 import Storage from 'expo-sqlite/kv-store';
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { DEFAULT_FAVORITES, STARTER_CATEGORIES } from '@/constants/categories';
 import { deleteReceiptFile, pruneOrphanedReceipts } from '@/utils/receipts';
@@ -25,9 +25,10 @@ const CURRENT_SCHEMA_VERSION = 3;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
 export function toLocalDateKey(date: Date = new Date()): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
+  const safeDate = Number.isNaN(date.getTime()) ? new Date() : date;
+  const y = safeDate.getFullYear();
+  const m = String(safeDate.getMonth() + 1).padStart(2, '0');
+  const d = String(safeDate.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
 
@@ -124,16 +125,20 @@ function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppSta
     schemaVersion: CURRENT_SCHEMA_VERSION,
     hasSeenAppTour: Boolean(raw.hasSeenAppTour),
     wallets: Array.isArray(raw.wallets)
-      ? raw.wallets.map((w) => ({
-          ...w,
-          balanceMinor: Number.isFinite(w.balanceMinor) ? Math.trunc(w.balanceMinor) : 0,
-        }))
+      ? raw.wallets
+          .filter((w): w is Wallet => Boolean(w && typeof w === 'object' && typeof w.id === 'string'))
+          .map((w) => ({
+            ...w,
+            balanceMinor: Number.isFinite(w.balanceMinor) ? Math.trunc(w.balanceMinor) : 0,
+          }))
       : INITIAL_STATE.wallets,
     transactions: Array.isArray(raw.transactions)
-      ? raw.transactions.map((tx) => ({
-          ...tx,
-          amountMinor: Number.isFinite(tx.amountMinor) ? Math.max(0, Math.trunc(tx.amountMinor)) : 0,
-        }))
+      ? raw.transactions
+          .filter((tx): tx is Transaction => Boolean(tx && typeof tx === 'object' && typeof tx.id === 'string'))
+          .map((tx) => ({
+            ...tx,
+            amountMinor: Number.isFinite(tx.amountMinor) ? Math.max(0, Math.trunc(tx.amountMinor)) : 0,
+          }))
       : INITIAL_STATE.transactions,
     categories: mergedCategories,
     trash: safeTrash,
@@ -165,8 +170,11 @@ function loadInitialState(): PersistedAppState {
   try {
     const raw = Storage.getItemSync(STORAGE_KEY);
     if (!raw) return INITIAL_STATE;
-    const parsed = JSON.parse(raw) as Partial<PersistedAppState>;
-    return migratePersistedState(parsed);
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return INITIAL_STATE;
+    }
+    return migratePersistedState(parsed as Partial<PersistedAppState>);
   } catch {
     return INITIAL_STATE;
   }
@@ -392,6 +400,11 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
     case 'UNDO_DELETE_TRANSACTION': {
       const target = state.lastDeletedTransaction;
       if (!target) return state;
+      const stillInTrash = persisted.trash.some((item) => item.transaction.id === target.id);
+      const alreadyActive = persisted.transactions.some((t) => t.id === target.id);
+      if (!stillInTrash || alreadyActive) {
+        return { ...state, lastDeletedTransaction: null };
+      }
       return {
         lastDeletedTransaction: null,
         persisted: {
@@ -409,13 +422,21 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
     case 'RESTORE_FROM_TRASH': {
       const entry = persisted.trash.find((item) => item.transaction.id === action.payload);
       if (!entry) return state;
+      const alreadyActive = persisted.transactions.some((t) => t.id === action.payload);
       return {
-        ...state,
+        lastDeletedTransaction:
+          state.lastDeletedTransaction?.id === action.payload
+            ? null
+            : state.lastDeletedTransaction,
         persisted: {
           ...persisted,
-          transactions: sortTransactionsDesc([entry.transaction, ...persisted.transactions]),
+          transactions: alreadyActive
+            ? persisted.transactions
+            : sortTransactionsDesc([entry.transaction, ...persisted.transactions]),
           trash: persisted.trash.filter((item) => item.transaction.id !== action.payload),
-          wallets: applyTransactionToWallets(persisted.wallets, entry.transaction, 1),
+          wallets: alreadyActive
+            ? persisted.wallets
+            : applyTransactionToWallets(persisted.wallets, entry.transaction, 1),
         },
       };
     }
@@ -426,7 +447,10 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
         deleteReceiptFile(target.transaction.receiptUri);
       }
       return {
-        ...state,
+        lastDeletedTransaction:
+          state.lastDeletedTransaction?.id === action.payload
+            ? null
+            : state.lastDeletedTransaction,
         persisted: {
           ...persisted,
           trash: persisted.trash.filter((item) => item.transaction.id !== action.payload),
@@ -441,7 +465,7 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
         }
       }
       return {
-        ...state,
+        lastDeletedTransaction: null,
         persisted: { ...persisted, trash: [] },
       };
     }
@@ -842,10 +866,14 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     persisted: loadInitialState(),
     lastDeletedTransaction: null,
   }));
+  const writeChainRef = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     try {
-      Storage.setItemAsync(STORAGE_KEY, JSON.stringify(internal.persisted)).catch(() => {});
+      const serialized = JSON.stringify(internal.persisted);
+      writeChainRef.current = writeChainRef.current
+        .then(() => Storage.setItemAsync(STORAGE_KEY, serialized))
+        .catch(() => {});
     } catch {
       // Ignore write errors in restricted environments
     }

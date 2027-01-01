@@ -43,15 +43,26 @@ export default function RootLayout() {
     Poppins_700Bold,
     Poppins_800ExtraBold,
   });
+  const [fontTimedOut, setFontTimedOut] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
-  const isAppReady = fontsLoaded || Boolean(fontError);
+  const isAppReady = fontsLoaded || Boolean(fontError) || fontTimedOut;
 
+  // Safety timeout: never hang on native splash if font loading stalls
   useEffect(() => {
-    if (isAppReady) {
+    if (isAppReady) return;
+    const timer = setTimeout(() => {
+      setFontTimedOut(true);
       SplashScreen.hideAsync().catch(() => {});
-    }
+    }, 3500);
+    return () => clearTimeout(timer);
   }, [isAppReady]);
+
+  const handleSplashMounted = useCallback(() => {
+    requestAnimationFrame(() => {
+      SplashScreen.hideAsync().catch(() => {});
+    });
+  }, []);
 
   const handleSplashComplete = useCallback(() => {
     setSplashDone(true);
@@ -94,6 +105,7 @@ export default function RootLayout() {
         {!splashDone && (
           <AnimatedSplashScreen
             isAppReady={isAppReady}
+            onMountReady={handleSplashMounted}
             onAnimationComplete={handleSplashComplete}
           />
         )}

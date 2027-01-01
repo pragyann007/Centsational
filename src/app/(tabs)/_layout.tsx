@@ -17,6 +17,7 @@ export default function TabsLayout() {
       screenOptions={{
         headerShown: false,
         animation: 'none',
+        lazy: true,
       }}>
       <Tabs.Screen name="index" options={{ title: 'Home' }} />
       <Tabs.Screen name="stats" options={{ title: 'Stats' }} />

@@ -138,6 +138,13 @@ export function evaluateCalculatorExpression(
     return { totalMinor: 0, isValid: false, hasOperator };
   }
 
+  // Reject consecutive binary operators (e.g. "250++50" or "250*/2")
+  for (let k = 1; k < working.length; k++) {
+    if (/^[+\-*/]$/.test(working[k]) && /^[+\-*/]$/.test(working[k - 1])) {
+      return { totalMinor: 0, isValid: false, hasOperator };
+    }
+  }
+
   // Convert numbers to integer minor units first
   const meta = getCurrencyMeta(currencyCode);
   const factor = 10 ** meta.minorUnits;
@@ -192,9 +199,13 @@ export function evaluateCalculatorExpression(
     }
   }
 
+  const safeTotal = Number.isFinite(total) ? Math.max(0, Math.trunc(total)) : 0;
+  const MAX_SAFE_MINOR = 999_999_999_999;
+  const clamped = Math.min(safeTotal, MAX_SAFE_MINOR);
+
   return {
-    totalMinor: Math.max(0, Math.trunc(total)),
-    isValid: total > 0,
+    totalMinor: clamped,
+    isValid: clamped > 0,
     hasOperator,
   };
 }

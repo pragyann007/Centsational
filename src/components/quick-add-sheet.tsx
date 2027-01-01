@@ -15,7 +15,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -107,9 +107,11 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const savingRef = useRef(false);
 
   const openQuickAdd = useCallback(
     (preset?: QuickAddPreset) => {
+      savingRef.current = false;
       const defaultWallet = state.wallets[0]?.id ?? '';
       const secondWallet = state.wallets[1]?.id ?? defaultWallet;
 
@@ -210,6 +212,15 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 
   const handlePickReceipt = async () => {
     try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        showFriendlyError({
+          title: 'Photo access needed',
+          message: 'Allow photo library access in your device settings to attach a receipt.',
+          supportCode: 'CEN-IMG-PERM',
+        });
+        return;
+      }
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ['images'],
         quality: 0.55,
@@ -252,7 +263,8 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleSave = () => {
-    if (!canSave) return;
+    if (!canSave || savingRef.current) return;
+    savingRef.current = true;
     const sourceWalletId = walletId || state.wallets[0]?.id || 'wal-cash';
 
     const targetDate = editingTx

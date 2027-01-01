@@ -52,7 +52,7 @@ const TAB_CONFIG: Record<
   },
 };
 
-export function CentsationalTabBar({
+export const CentsationalTabBar = React.memo(function CentsationalTabBar({
   state,
   emitter,
   navigateToTab,
@@ -127,7 +127,7 @@ export function CentsationalTabBar({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   barOuter: {

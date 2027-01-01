@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -19,6 +19,7 @@ import { fontFamily, spacing } from '@/theme';
 
 interface AnimatedSplashScreenProps {
   isAppReady: boolean;
+  onMountReady?: () => void;
   onAnimationComplete: () => void;
 }
 
@@ -27,11 +28,20 @@ const RING_CENTER = RING_CANVAS_SIZE / 2;
 
 export function AnimatedSplashScreen({
   isAppReady,
+  onMountReady,
   onAnimationComplete,
 }: AnimatedSplashScreenProps) {
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();
   const hasExitedRef = useRef(false);
+  const hasSignaledMountRef = useRef(false);
+  const hasCompletedRef = useRef(false);
+
+  const finishOnce = useCallback(() => {
+    if (hasCompletedRef.current) return;
+    hasCompletedRef.current = true;
+    onAnimationComplete();
+  }, [onAnimationComplete]);
 
   const overlayOpacity = useSharedValue(1);
   const logoOpacity = useSharedValue(reducedMotion ? 1 : 0);
@@ -79,7 +89,7 @@ export function AnimatedSplashScreen({
     if (!isAppReady || hasExitedRef.current) return;
     hasExitedRef.current = true;
 
-    const minDisplayMs = reducedMotion ? 180 : 950;
+    const minDisplayMs = reducedMotion ? 200 : 1350;
     const timer = setTimeout(() => {
       overlayOpacity.set(
         withTiming(
@@ -87,15 +97,23 @@ export function AnimatedSplashScreen({
           { duration: reducedMotion ? 140 : 320, easing: Easing.out(Easing.cubic) },
           (finished) => {
             if (finished) {
-              scheduleOnRN(onAnimationComplete);
+              scheduleOnRN(finishOnce);
             }
           }
         )
       );
     }, minDisplayMs);
 
-    return () => clearTimeout(timer);
-  }, [isAppReady, onAnimationComplete, overlayOpacity, reducedMotion]);
+    // Safety fallback if Reanimated fade callback is interrupted
+    const safetyTimer = setTimeout(() => {
+      finishOnce();
+    }, minDisplayMs + 600);
+
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(safetyTimer);
+    };
+  }, [finishOnce, isAppReady, overlayOpacity, reducedMotion]);
 
   const overlayStyle = useAnimatedStyle(() => ({
     opacity: overlayOpacity.get(),
@@ -127,6 +145,12 @@ export function AnimatedSplashScreen({
   return (
     <Animated.View
       pointerEvents="auto"
+      onLayout={() => {
+        if (!hasSignaledMountRef.current) {
+          hasSignaledMountRef.current = true;
+          onMountReady?.();
+        }
+      }}
       style={[
         styles.root,
         { paddingTop: insets.top, paddingBottom: insets.bottom + spacing.lg },

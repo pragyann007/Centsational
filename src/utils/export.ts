@@ -69,6 +69,13 @@ const STALE_TEMP_MS = 60 * 60 * 1000;
 const PDF_PAGE_WIDTH = 612;
 const PDF_PAGE_HEIGHT = 792;
 
+const FORMULA_TRIGGER_RE = /^[\s\uFEFF]*[=+\-@\t\r]/;
+
+function sanitizeSpreadsheetCell(value: string): string {
+  if (!value) return value;
+  return FORMULA_TRIGGER_RE.test(value) ? `'${value}` : value;
+}
+
 function escapeCsvCell(value: string | number | undefined | null): string {
   const str = value == null ? '' : String(value);
   if (/[",\r\n]/.test(str)) {
@@ -202,17 +209,17 @@ export function buildCsvContent(
       [
         r.date,
         r.time,
-        r.type,
-        r.category,
-        r.account,
-        r.destinationAccount,
+        sanitizeSpreadsheetCell(r.type),
+        sanitizeSpreadsheetCell(r.category),
+        sanitizeSpreadsheetCell(r.account),
+        sanitizeSpreadsheetCell(r.destinationAccount),
         r.amountFormatted,
         r.amountMinor,
         r.currency,
-        r.note,
-        r.tags,
-        r.reaction,
-        r.splits,
+        sanitizeSpreadsheetCell(r.note),
+        sanitizeSpreadsheetCell(r.tags),
+        sanitizeSpreadsheetCell(r.reaction),
+        sanitizeSpreadsheetCell(r.splits),
       ]
         .map(escapeCsvCell)
         .join(',')
@@ -239,7 +246,7 @@ export function buildXlsxBytes(
   // Sheet 1: Summary
   const summaryAoa: (string | number)[][] = [
     ['Centsational Financial Report'],
-    ['Period', rangeLabel],
+    ['Period', sanitizeSpreadsheetCell(rangeLabel)],
     ['Generated', new Date().toISOString()],
     ['Currency', state.currencyCode],
     ['Amounts Masked', hideAmounts ? 'Yes (Hide Amounts ON)' : 'No'],
@@ -276,7 +283,7 @@ export function buildXlsxBytes(
           ? Number(((item.amountMinor / summary.totalExpenseMinor) * 100).toFixed(1))
           : 0;
       return [
-        cat.label,
+        sanitizeSpreadsheetCell(cat.label),
         hideAmounts ? hiddenVal : formatMinorUnits(item.amountMinor, state.currencyCode),
         hideAmounts ? 'HIDDEN' : item.amountMinor,
         hideAmounts ? 'HIDDEN' : `${pct}%`,
@@ -306,17 +313,17 @@ export function buildXlsxBytes(
     ...rows.map((r) => [
       r.date,
       r.time,
-      r.type,
-      r.category,
-      r.account,
-      r.destinationAccount,
+      sanitizeSpreadsheetCell(r.type),
+      sanitizeSpreadsheetCell(r.category),
+      sanitizeSpreadsheetCell(r.account),
+      sanitizeSpreadsheetCell(r.destinationAccount),
       r.amountFormatted,
       r.amountMinor,
       r.currency,
-      r.note,
-      r.tags,
-      r.reaction,
-      r.splits,
+      sanitizeSpreadsheetCell(r.note),
+      sanitizeSpreadsheetCell(r.tags),
+      sanitizeSpreadsheetCell(r.reaction),
+      sanitizeSpreadsheetCell(r.splits),
     ]),
   ];
   const txSheet = XLSX.utils.aoa_to_sheet(txAoa);
@@ -326,8 +333,8 @@ export function buildXlsxBytes(
   const accountAoa: (string | number)[][] = [
     ['Account', 'Type', 'Balance (Formatted)', 'Balance (Minor Units)', 'Currency'],
     ...state.wallets.map((w) => [
-      w.name,
-      w.type,
+      sanitizeSpreadsheetCell(w.name),
+      sanitizeSpreadsheetCell(w.type),
       hideAmounts ? hiddenVal : formatMinorUnits(w.balanceMinor, state.currencyCode),
       hideAmounts ? 'HIDDEN' : w.balanceMinor,
       state.currencyCode,
