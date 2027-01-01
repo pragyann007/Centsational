@@ -220,7 +220,7 @@ export const GUIDE_STEPS: GuideStepConfig[] = [
           </View>
           <View style={styles.chip}>
             <EyeOff size={12} color={colors.text} strokeWidth={2.2} />
-            <Text style={styles.chipText}>••••</Text>
+            <Text style={styles.chipText}>***</Text>
           </View>
         </View>
       </View>

@@ -155,6 +155,15 @@ export function getPreviousPeriodRange(
   return getPeriodRange(period, prevAnchor);
 }
 
+function parseTransactionTimestamp(createdAt: string): number {
+  const dateOnly = parseLocalDateKey(createdAt);
+  if (dateOnly) {
+    dateOnly.setHours(12, 0, 0, 0);
+    return dateOnly.getTime();
+  }
+  return new Date(createdAt).getTime();
+}
+
 export function filterTransactionsInRange(
   transactions: Transaction[],
   startDate: Date,
@@ -163,8 +172,8 @@ export function filterTransactionsInRange(
   const startMs = startDate.getTime();
   const endMs = endDate.getTime();
   return transactions.filter((tx) => {
-    const t = new Date(tx.createdAt).getTime();
-    return t >= startMs && t <= endMs;
+    const t = parseTransactionTimestamp(tx.createdAt);
+    return Number.isFinite(t) && t >= startMs && t <= endMs;
   });
 }
 

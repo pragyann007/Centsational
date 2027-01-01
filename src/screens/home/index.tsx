@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { type Href, router } from 'expo-router';
-import { Bell, BellOff, CalendarCheck, CalendarClock, Check, Eye, EyeOff, Flame, Menu, Plus, RotateCcw, Search, Zap } from 'lucide-react-native';
+import { Award, Bell, BellOff, CalendarCheck, CalendarClock, Check, Eye, EyeOff, Flame, HelpCircle, Menu, Plus, RotateCcw, Search, X, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScrollView,
@@ -77,13 +77,15 @@ export function HomeScreen() {
     undoDeleteTransaction,
     toggleNoSpendDay,
     forgiveStreakDay,
+    markAppTourSeen,
     markRecurringPaid,
   } = useAppStore();
   const { openQuickAdd } = useQuickAdd();
 
   const [searchOpen, setSearchOpen] = useState(false);
   const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
-  const hasTriggeredTourRef = useRef(false);
+  const [noSpendToast, setNoSpendToast] = useState<string | null>(null);
+  const noSpendToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevBalanceRef = useRef<number | null>(null);
   const reducedMotion = useReducedMotion();
   const balanceScale = useSharedValue(1);
@@ -111,17 +113,15 @@ export function HomeScreen() {
     transform: [{ scale: balanceScale.get() }],
   }));
 
-  // Show the interactive tour once after onboarding / on first entry to Home
+  const showGuidePrompt = state.hasCompletedOnboarding && !state.hasSeenAppTour;
+
   useEffect(() => {
-    if (!state.hasCompletedOnboarding || state.hasSeenAppTour || hasTriggeredTourRef.current) {
-      return;
-    }
-    hasTriggeredTourRef.current = true;
-    const timer = setTimeout(() => {
-      router.push('/guide');
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [state.hasCompletedOnboarding, state.hasSeenAppTour]);
+    return () => {
+      if (noSpendToastTimerRef.current) {
+        clearTimeout(noSpendToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const todayKey = toLocalDateKey();
   const isNoSpendToday = state.habits.noSpendDates.includes(todayKey);
@@ -157,6 +157,15 @@ export function HomeScreen() {
     state.monthlyBudgetMinor > 0
       ? Math.min(1, monthSpentMinor / state.monthlyBudgetMinor)
       : 0;
+  const budgetUsedPct =
+    state.monthlyBudgetMinor > 0
+      ? Math.round((monthSpentMinor / state.monthlyBudgetMinor) * 100)
+      : 0;
+  const todayBudgetPct =
+    state.monthlyBudgetMinor > 0
+      ? Math.round((todaySpentMinor / state.monthlyBudgetMinor) * 100)
+      : 0;
+  const noSpendTotalCount = state.habits.noSpendDates.length;
   const isOverBudget =
     state.monthlyBudgetMinor > 0 && monthSpentMinor >= state.monthlyBudgetMinor;
   const isNearBudget =
@@ -185,6 +194,28 @@ export function HomeScreen() {
     });
   };
 
+  const handleToggleNoSpend = () => {
+    const turningOn = !isNoSpendToday;
+    toggleNoSpendDay(todayKey);
+    if (turningOn) {
+      if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      const nextStreak = streakCount > 0 ? streakCount + 1 : 1;
+      const msg =
+        noSpendTotalCount === 0
+          ? `First No-Spend Day badge earned! ${nextStreak}d streak`
+          : `No-Spend Day locked! ${nextStreak}d streak`;
+      setNoSpendToast(msg);
+      if (noSpendToastTimerRef.current) {
+        clearTimeout(noSpendToastTimerRef.current);
+      }
+      noSpendToastTimerRef.current = setTimeout(() => {
+        setNoSpendToast(null);
+      }, 2600);
+    }
+  };
+
   const renderHeader = () => (
     <View style={styles.headerContent}>
       {/* Top Bar */}
@@ -197,19 +228,43 @@ export function HomeScreen() {
               contentFit="contain"
             />
           </View>
-          <View>
-            <Text style={styles.brandName}>Centsational</Text>
-            <Text style={styles.greetingText}>{getGreeting()}</Text>
+          <View style={styles.brandTextWrap}>
+            <Text style={styles.brandName} numberOfLines={1}>
+              Centsational
+            </Text>
+            <Text style={styles.greetingText} numberOfLines={1}>
+              {getGreeting()}
+            </Text>
           </View>
         </View>
 
         <View style={styles.topActions}>
+          <View
+            style={[
+              styles.headerStreakPill,
+              streakCount > 0 && styles.headerStreakPillActive,
+            ]}
+            accessibilityLabel={`${streakCount} day streak`}>
+            <Flame
+              size={13}
+              color={streakCount > 0 ? colors.warning : colors.textMuted}
+              strokeWidth={2.4}
+            />
+            <Text
+              style={[
+                styles.headerStreakText,
+                streakCount > 0 && { color: colors.text },
+              ]}>
+              {streakCount}d streak
+            </Text>
+          </View>
+
           <TactilePressable
             onPress={() => setSearchOpen(true)}
             hitSlop={8}
             accessibilityLabel="Search transactions"
             style={styles.iconBtn}>
-            <Search size={18} color={colors.text} strokeWidth={2} />
+            <Search size={17} color={colors.text} strokeWidth={2} />
           </TactilePressable>
 
           <TactilePressable
@@ -218,9 +273,9 @@ export function HomeScreen() {
             accessibilityLabel={state.hideAmounts ? 'Show amounts' : 'Hide amounts'}
             style={styles.iconBtn}>
             {state.hideAmounts ? (
-              <EyeOff size={18} color={colors.text} strokeWidth={2} />
+              <EyeOff size={17} color={colors.text} strokeWidth={2} />
             ) : (
-              <Eye size={18} color={colors.text} strokeWidth={2} />
+              <Eye size={17} color={colors.text} strokeWidth={2} />
             )}
           </TactilePressable>
 
@@ -230,9 +285,9 @@ export function HomeScreen() {
             accessibilityLabel={state.remindersEnabled ? 'Mute reminders' : 'Enable reminders'}
             style={styles.iconBtn}>
             {state.remindersEnabled ? (
-              <Bell size={18} color={colors.text} strokeWidth={2} />
+              <Bell size={17} color={colors.text} strokeWidth={2} />
             ) : (
-              <BellOff size={18} color={colors.textMuted} strokeWidth={2} />
+              <BellOff size={17} color={colors.textMuted} strokeWidth={2} />
             )}
           </TactilePressable>
 
@@ -242,11 +297,49 @@ export function HomeScreen() {
             accessibilityRole="button"
             accessibilityLabel="More settings, accounts, and tools"
             style={styles.moreBtn}>
-            <Menu size={16} color={colors.invertedText} strokeWidth={2.4} />
+            <Menu size={15} color={colors.invertedText} strokeWidth={2.4} />
             <Text style={styles.moreBtnText}>More</Text>
           </TactilePressable>
         </View>
       </View>
+
+      {showGuidePrompt && (
+        <View style={styles.guideCard}>
+          <View style={styles.guideCardTop}>
+            <View style={styles.guideTitleRow}>
+              <HelpCircle size={16} color={colors.text} strokeWidth={2.2} />
+              <Text style={styles.guideTitle}>Need a guide?</Text>
+            </View>
+            <TactilePressable
+              onPress={markAppTourSeen}
+              hitSlop={10}
+              accessibilityLabel="Dismiss guide prompt"
+              style={styles.guideCloseBtn}>
+              <X size={15} color={colors.textMuted} strokeWidth={2.2} />
+            </TactilePressable>
+          </View>
+          <Text style={styles.guideBody}>
+            Take a quick 20-second tour of Quick Tap, budgets, and offline privacy.
+          </Text>
+          <View style={styles.guideActions}>
+            <TactilePressable
+              onPress={() => {
+                markAppTourSeen();
+                router.push('/guide');
+              }}
+              haptic="medium"
+              style={styles.guidePrimaryBtn}>
+              <Text style={styles.guidePrimaryText}>Yes, give me a tour</Text>
+            </TactilePressable>
+            <TactilePressable
+              onPress={markAppTourSeen}
+              haptic="selection"
+              style={styles.guideSkipBtn}>
+              <Text style={styles.guideSkipText}>Skip</Text>
+            </TactilePressable>
+          </View>
+        </View>
+      )}
 
       {/* Hero Balance Card */}
       <View style={styles.heroCard}>
@@ -298,7 +391,9 @@ export function HomeScreen() {
       <View style={styles.vibeCard}>
         <View style={styles.vibeRow}>
           <View style={styles.vibeCol}>
-            <Text style={styles.vibeLabel}>Spent today</Text>
+            <Text style={styles.vibeLabel}>
+              Spent today{state.monthlyBudgetMinor > 0 ? ` (${todayBudgetPct}%)` : ''}
+            </Text>
             <Text style={styles.vibeValue} selectable>
               {formatMinorUnits(todaySpentMinor, state.currencyCode, {
                 hidden: state.hideAmounts,
@@ -309,7 +404,8 @@ export function HomeScreen() {
 
           <View style={[styles.vibeCol, styles.vibeColRight]}>
             <Text style={styles.vibeLabel}>
-              {isOverBudget ? 'Over monthly limit' : 'Monthly budget left'}
+              {isOverBudget ? 'Over monthly limit' : 'Monthly limit left'}
+              {state.monthlyBudgetMinor > 0 ? ` (${budgetUsedPct}%)` : ''}
             </Text>
             <Text
               style={[
@@ -335,11 +431,11 @@ export function HomeScreen() {
           />
         </View>
 
-        {/* Habit Row: No-Spend Day & Forgiving Streak */}
+        {/* Habit Row: No-Spend Day & Achievement Badge */}
         <View style={styles.habitRow}>
           <TactilePressable
             haptic="selection"
-            onPress={() => toggleNoSpendDay(todayKey)}
+            onPress={handleToggleNoSpend}
             style={[styles.habitPill, isNoSpendToday && styles.habitPillActive]}>
             <CalendarCheck
               size={13}
@@ -350,12 +446,14 @@ export function HomeScreen() {
             </Text>
           </TactilePressable>
 
-          <View style={styles.habitPill}>
-            <Flame size={13} color={streakCount > 0 ? colors.warning : colors.textMuted} />
-            <Text style={styles.habitText}>
-              {streakCount}d streak
-            </Text>
-          </View>
+          {noSpendTotalCount > 0 && (
+            <View style={styles.achievementPill}>
+              <Award size={13} color={colors.positive} strokeWidth={2.2} />
+              <Text style={styles.achievementText}>
+                {noSpendTotalCount} No-Spend {noSpendTotalCount === 1 ? 'Day' : 'Days'}
+              </Text>
+            </View>
+          )}
 
           {missedYesterdayKey && (
             <TactilePressable
@@ -579,6 +677,13 @@ export function HomeScreen() {
         contentContainerStyle={styles.listContent}
       />
 
+      {noSpendToast && !lastDeletedTransaction && (
+        <View style={styles.achievementToast} pointerEvents="none">
+          <Award size={15} color={colors.invertedText} strokeWidth={2.4} />
+          <Text style={styles.achievementToastText}>{noSpendToast}</Text>
+        </View>
+      )}
+
       {lastDeletedTransaction && (
         <View style={styles.undoToast}>
           <Text style={styles.undoText}>Moved to Trash (30d)</Text>
@@ -624,11 +729,18 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    rowGap: spacing.sm,
+    columnGap: spacing.sm,
   },
   brandRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
+    flexShrink: 1,
+  },
+  brandTextWrap: {
+    flexShrink: 1,
   },
   brandIconWrap: {
     width: 34,
@@ -658,10 +770,32 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    marginLeft: 'auto',
+  },
+  headerStreakPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 9,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  headerStreakPillActive: {
+    borderColor: colors.borderStrong,
+    backgroundColor: colors.cardElevated,
+  },
+  headerStreakText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+    color: colors.textMuted,
   },
   iconBtn: {
-    width: 44,
-    height: 44,
+    width: 38,
+    height: 38,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
     borderWidth: 1,
@@ -674,7 +808,7 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     alignItems: 'center',
     justifyContent: 'center',
     gap: 5,
-    minHeight: 44,
+    minHeight: 38,
     paddingHorizontal: spacing.sm + 2,
     borderRadius: radius.pill,
     backgroundColor: colors.invertedBg,
@@ -683,6 +817,76 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.bold,
     fontSize: 12,
     color: colors.invertedText,
+  },
+  guideCard: {
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1.5,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  guideCardTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  guideTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  guideTitle: {
+    fontFamily: fontFamily.bold,
+    fontSize: 15,
+    color: colors.text,
+  },
+  guideCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideBody: {
+    fontFamily: fontFamily.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    color: colors.textMuted,
+  },
+  guideActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: 2,
+  },
+  guidePrimaryBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guidePrimaryText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
+    color: colors.invertedText,
+  },
+  guideSkipBtn: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideSkipText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 13,
+    color: colors.textMuted,
   },
   heroCard: {
     backgroundColor: colors.card,
@@ -960,6 +1164,40 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     color: colors.textMuted,
   },
   habitTextActive: {
+    color: colors.invertedText,
+  },
+  achievementPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 32,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.positiveBg,
+    borderWidth: 1,
+    borderColor: colors.positive,
+  },
+  achievementText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.positive,
+  },
+  achievementToast: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: spacing.md,
+    backgroundColor: colors.invertedBg,
+    borderRadius: radius.pill,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)',
+  },
+  achievementToastText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 13,
     color: colors.invertedText,
   },
   forgivePill: {

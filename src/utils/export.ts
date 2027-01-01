@@ -94,7 +94,7 @@ function escapeHtml(value: string): string {
 }
 
 function maskedLabel(currencyCode: PersistedAppState['currencyCode']): string {
-  return `${getCurrencyMeta(currencyCode).symbol} ••••`;
+  return `${getCurrencyMeta(currencyCode).symbol} ***`;
 }
 
 function resolveExportTransactions(
@@ -250,6 +250,7 @@ export function buildXlsxBytes(
     ['Generated', new Date().toISOString()],
     ['Currency', state.currencyCode],
     ['Amounts Masked', hideAmounts ? 'Yes (Hide Amounts ON)' : 'No'],
+    ['Support', 'qortello@gmail.com'],
     [],
     ['Metric', 'Formatted', 'Minor Units'],
     [
@@ -429,7 +430,7 @@ export function buildPdfHtml(
     padding: 0;
     background: #FFFFFF;
     color: #0A0A0A;
-    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-family: "Helvetica Neue", Helvetica, Arial, "Noto Sans Devanagari", "Kohinoor Devanagari", sans-serif;
     font-size: 11px;
     line-height: 1.4;
   }
@@ -615,7 +616,7 @@ export function buildPdfHtml(
     </table>
 
     <div class="footer">
-      Generated offline by Centsational &bull; Zero-server local ledger &bull; Currency: ${escapeHtml(state.currencyCode)}
+      Generated offline by Centsational &bull; Zero-server local ledger &bull; Currency: ${escapeHtml(state.currencyCode)} &bull; Support: qortello@gmail.com
     </div>
   </div>
 </body>
@@ -650,19 +651,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function verifyGeneratedFile(file: File): Promise<void> {
-  if (!file.exists || file.size <= 0) {
-    // Allow one brief tick for Android PDF file descriptor flush
-    await sleep(120);
+async function verifyGeneratedFile(uriOrFile: File | string): Promise<File> {
+  const uri = typeof uriOrFile === 'string' ? uriOrFile : uriOrFile.uri;
+  let file = typeof uriOrFile === 'string' ? new File(uriOrFile) : uriOrFile;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (file.exists && file.size > 0) {
+      return file;
+    }
+    await sleep(100);
+    file = new File(uri);
   }
-  if (!file.exists || file.size <= 0) {
-    throw new ExportPipelineError({
-      code: 'EXP_FILE_VERIFY',
-      userTitle: 'Export file was empty',
-      userMessage: 'We could not confirm the file saved properly. Please try again or export CSV instead.',
-      canFallbackToCsv: true,
-    });
-  }
+  throw new ExportPipelineError({
+    code: 'EXP_FILE_VERIFY',
+    userTitle: 'Export file was empty',
+    userMessage: 'We could not confirm the file saved properly. Please try again or export CSV instead.',
+    canFallbackToCsv: true,
+  });
 }
 
 function triggerWebDownload(
@@ -799,6 +803,15 @@ export async function exportAndShareReport(req: ExportRequest): Promise<ExportRe
     );
     truncatedCount = pdfDoc.truncatedCount;
 
+    if (!pdfDoc.html || pdfDoc.html.trim().length === 0) {
+      throw new ExportPipelineError({
+        code: 'EXP_PDF_RENDER',
+        userTitle: 'PDF could not be created',
+        userMessage: 'Generated report content was empty. Try again or export CSV instead.',
+        canFallbackToCsv: true,
+      });
+    }
+
     if (process.env.EXPO_OS === 'web') {
       try {
         await Print.printAsync({ html: pdfDoc.html });
@@ -828,10 +841,10 @@ export async function exportAndShareReport(req: ExportRequest): Promise<ExportRe
         html: pdfDoc.html,
         width: PDF_PAGE_WIDTH,
         height: PDF_PAGE_HEIGHT,
-        base64: false,
+        base64: true,
       });
 
-      if (!printed || !printed.uri) {
+      if (!printed || (!printed.uri && !printed.base64)) {
         throw new ExportPipelineError({
           code: 'EXP_PDF_RENDER',
           userTitle: 'PDF could not be created',
@@ -840,14 +853,44 @@ export async function exportAndShareReport(req: ExportRequest): Promise<ExportRe
         });
       }
 
-      rawTempFile = new File(printed.uri);
-      await verifyGeneratedFile(rawTempFile);
-
-      // Copy from cache/Print/<uuid>.pdf to a clean filename in Paths.cache
       const targetFile = new File(Paths.cache, fileName);
-      await rawTempFile.copy(targetFile, { overwrite: true });
-      await verifyGeneratedFile(targetFile);
-      fileUri = targetFile.uri;
+      let wroteTarget = false;
+
+      if (printed.uri) {
+        rawTempFile = new File(printed.uri);
+        try {
+          const verifiedTemp = await verifyGeneratedFile(rawTempFile);
+          await verifiedTemp.copy(targetFile, { overwrite: true });
+          await verifyGeneratedFile(targetFile);
+          fileUri = targetFile.uri;
+          wroteTarget = true;
+        } catch {
+          // Fall back to base64 buffer or direct temp URI below
+        }
+      }
+
+      if (!wroteTarget && printed.base64 && printed.base64.length > 0) {
+        targetFile.create({ overwrite: true });
+        await targetFile.write(printed.base64, { encoding: 'base64' });
+        await verifyGeneratedFile(targetFile);
+        fileUri = targetFile.uri;
+        wroteTarget = true;
+      }
+
+      if (!wroteTarget && printed.uri) {
+        const directFile = await verifyGeneratedFile(printed.uri);
+        fileUri = directFile.uri;
+        wroteTarget = true;
+      }
+
+      if (!wroteTarget) {
+        throw new ExportPipelineError({
+          code: 'EXP_FILE_VERIFY',
+          userTitle: 'Export file was empty',
+          userMessage: 'We could not confirm the file saved properly. Please try again or export CSV instead.',
+          canFallbackToCsv: true,
+        });
+      }
     } catch (err) {
       if (err instanceof ExportPipelineError) throw err;
       throw new ExportPipelineError({

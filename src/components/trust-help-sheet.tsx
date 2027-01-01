@@ -32,7 +32,7 @@ const FAQ_ITEMS = [
   },
   {
     q: 'How does Hide Amounts work?',
-    a: 'Tap the eye icon on Home or in More to mask every balance, chart value, calendar cell, and export with ••••.',
+    a: 'Tap the eye icon on Home or in More to mask every balance, chart value, calendar cell, and export with ***.',
   },
 ];
 
@@ -46,7 +46,7 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
     const body = encodeURIComponent(
       'App: Centsational v1.0.0\n\nWhat worked well or could be better:\n'
     );
-    const mailtoUrl = `mailto:support@qortello.com?subject=${subject}&body=${body}`;
+    const mailtoUrl = `mailto:qortello@gmail.com?subject=${subject}&body=${body}`;
     try {
       const canOpen = await Linking.canOpenURL(mailtoUrl);
       if (canOpen) {
@@ -124,8 +124,8 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
                 <View style={styles.flex}>
                   <Text style={styles.permTitle}>Notifications (Optional)</Text>
                   <Text style={styles.permBody}>
-                    Used only for your local 8:30 PM Smart Reminder, automatically skipped on days
-                    you already logged.
+                    Used only for your local daily Smart Reminder at your chosen time,
+                    automatically skipped on days you already logged.
                   </Text>
                 </View>
               </View>
@@ -167,7 +167,9 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
             <Text style={styles.feedbackBtnText}>Send Feedback</Text>
           </TactilePressable>
 
-          <Text style={styles.footerVersion}>Centsational v1.0.0 • Powered by Qortello</Text>
+          <Text style={styles.footerVersion}>
+            Support: qortello@gmail.com • Centsational v1.0.0
+          </Text>
         </ScrollView>
       </View>
     </Modal>

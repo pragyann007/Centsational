@@ -17,6 +17,8 @@ import {
 } from 'lucide-react-native';
 import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
+  KeyboardAvoidingView,
   Modal,
   ScrollView,
   StyleSheet,
@@ -29,11 +31,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategoryIcon } from '@/components/category-icon';
 import { CategoryPickerDialog } from '@/components/category-picker-dialog';
+import { DatePickerModal } from '@/components/date-picker-modal';
 import { useFriendlyError } from '@/components/friendly-error';
 import { Numpad } from '@/components/numpad';
 import { TactilePressable } from '@/components/tactile-pressable';
 import { REACTIONS } from '@/constants/categories';
-import { useAppStore } from '@/store/app-store';
+import { toLocalDateKey, useAppStore } from '@/store/app-store';
+import { parseLocalDateKey } from '@/utils/analytics';
 import { persistReceiptImage } from '@/utils/receipts';
 import { type AppColors, fontFamily, radius, spacing } from '@/theme';
 import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
@@ -104,7 +108,9 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const [splits, setSplits] = useState<TransactionSplit[]>([]);
   const [receiptUri, setReceiptUri] = useState<string | undefined>(undefined);
   const [reaction, setReaction] = useState<ReactionId | undefined>(undefined);
-  const [dateOffsetDays, setDateOffsetDays] = useState<0 | 1 | 2>(0);
+  const [dateOffsetDays, setDateOffsetDays] = useState<0 | 1>(0);
+  const [customDateKey, setCustomDateKey] = useState<string | null>(null);
+  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [presetCreatedAt, setPresetCreatedAt] = useState<string | undefined>(undefined);
   const [isPending, setIsPending] = useState(false);
   const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
@@ -135,7 +141,19 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
         setReceiptUri(tx.receiptUri);
         setReaction(tx.reaction);
         setIsPending(Boolean(tx.isPending));
-        setDateOffsetDays(0);
+        const txKey = toLocalDateKey(new Date(tx.createdAt));
+        const todayKey = toLocalDateKey(new Date());
+        const yesterdayKey = toLocalDateKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
+        if (txKey === todayKey) {
+          setDateOffsetDays(0);
+          setCustomDateKey(null);
+        } else if (txKey === yesterdayKey) {
+          setDateOffsetDays(1);
+          setCustomDateKey(null);
+        } else {
+          setDateOffsetDays(0);
+          setCustomDateKey(txKey);
+        }
         setPresetCreatedAt(undefined);
       } else {
         setEditingTx(undefined);
@@ -155,6 +173,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
         setReaction(undefined);
         setIsPending(false);
         setDateOffsetDays(0);
+        setCustomDateKey(null);
         setPresetCreatedAt(preset?.createdAt);
       }
       setVisible(true);
@@ -270,11 +289,25 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
     savingRef.current = true;
     const sourceWalletId = walletId || state.wallets[0]?.id || 'wal-cash';
 
-    const targetDate = editingTx
-      ? new Date(editingTx.createdAt)
-      : presetCreatedAt && dateOffsetDays === 0
-      ? new Date(presetCreatedAt)
-      : new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000);
+    let targetDate: Date;
+    if (customDateKey) {
+      const parsed = parseLocalDateKey(customDateKey) ?? new Date();
+      parsed.setHours(12, 0, 0, 0);
+      targetDate = parsed;
+    } else if (editingTx) {
+      const origKey = toLocalDateKey(new Date(editingTx.createdAt));
+      const chosenOffsetKey = toLocalDateKey(
+        new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000)
+      );
+      targetDate =
+        origKey === chosenOffsetKey
+          ? new Date(editingTx.createdAt)
+          : new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000);
+    } else if (presetCreatedAt && dateOffsetDays === 0) {
+      targetDate = new Date(presetCreatedAt);
+    } else {
+      targetDate = new Date(Date.now() - dateOffsetDays * 24 * 60 * 60 * 1000);
+    }
 
     if (process.env.EXPO_OS === 'ios' || process.env.EXPO_OS === 'android') {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -366,14 +399,18 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={closeQuickAdd}>
-        <View
-          style={[
-            styles.sheetRoot,
-            {
-              paddingTop: process.env.EXPO_OS === 'ios' ? spacing.lg : insets.top + spacing.md,
-              paddingBottom: insets.bottom + spacing.md,
-            },
-          ]}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={process.env.EXPO_OS === 'ios' ? 'padding' : undefined}>
+          <View
+            onTouchStart={() => Keyboard.dismiss()}
+            style={[
+              styles.sheetRoot,
+              {
+                paddingTop: process.env.EXPO_OS === 'ios' ? spacing.lg : insets.top + spacing.md,
+                paddingBottom: insets.bottom + spacing.md,
+              },
+            ]}>
           {/* Header: 3-way mode toggle + Bookmark/Duplicate/Close */}
           <View style={styles.sheetHeader}>
             <View style={styles.typeToggle}>
@@ -675,13 +712,13 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
                 onPress={() => togglePanel('date')}
                 style={[
                   styles.disclosureChip,
-                  (openPanel === 'date' || dateOffsetDays > 0 || isPending) &&
+                  (openPanel === 'date' || dateOffsetDays > 0 || Boolean(customDateKey) || isPending) &&
                     styles.disclosureChipActive,
                 ]}>
                 <Calendar
                   size={13}
                   color={
-                    openPanel === 'date' || dateOffsetDays > 0 || isPending
+                    openPanel === 'date' || dateOffsetDays > 0 || Boolean(customDateKey) || isPending
                       ? colors.invertedText
                       : colors.textMuted
                   }
@@ -689,15 +726,15 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
                 <Text
                   style={[
                     styles.disclosureText,
-                    (openPanel === 'date' || dateOffsetDays > 0 || isPending) &&
+                    (openPanel === 'date' || dateOffsetDays > 0 || Boolean(customDateKey) || isPending) &&
                       styles.disclosureTextActive,
                   ]}>
                   {isPending
                     ? 'Pending'
+                    : customDateKey
+                    ? customDateKey
                     : dateOffsetDays === 1
                     ? 'Yesterday'
-                    : dateOffsetDays === 2
-                    ? '2d ago'
                     : 'Date'}
                 </Text>
               </TactilePressable>
@@ -795,14 +832,15 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 
           {openPanel === 'date' && (
             <View style={styles.panelRow}>
-              {([0, 1, 2] as const).map((offset) => {
-                const active = dateOffsetDays === offset && !isPending;
-                const label = offset === 0 ? 'Today' : offset === 1 ? 'Yesterday' : '2 days ago';
+              {([0, 1] as const).map((offset) => {
+                const active = dateOffsetDays === offset && !customDateKey && !isPending;
+                const label = offset === 0 ? 'Today' : 'Yesterday';
                 return (
                   <TactilePressable
                     key={offset}
                     onPress={() => {
                       setDateOffsetDays(offset);
+                      setCustomDateKey(null);
                       setIsPending(false);
                     }}
                     style={[styles.panelOption, active && styles.panelOptionActive]}>
@@ -812,6 +850,25 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
                   </TactilePressable>
                 );
               })}
+              <TactilePressable
+                onPress={() => setDatePickerOpen(true)}
+                style={[
+                  styles.panelOption,
+                  styles.panelOptionIcon,
+                  Boolean(customDateKey) && !isPending && styles.panelOptionActive,
+                ]}>
+                <Calendar
+                  size={13}
+                  color={Boolean(customDateKey) && !isPending ? colors.invertedText : colors.text}
+                />
+                <Text
+                  style={[
+                    styles.panelOptionText,
+                    Boolean(customDateKey) && !isPending && styles.panelOptionTextActive,
+                  ]}>
+                  {customDateKey ?? 'Calendar'}
+                </Text>
+              </TactilePressable>
               <TactilePressable
                 onPress={() => setIsPending((v) => !v)}
                 style={[styles.panelOption, isPending && styles.panelOptionActive]}>
@@ -917,7 +974,24 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
               {editingTx ? 'Update Entry' : txType === 'transfer' ? 'Save Transfer' : 'Save Entry'}
             </Text>
           </TactilePressable>
-        </View>
+          </View>
+        </KeyboardAvoidingView>
+
+        <DatePickerModal
+          visible={datePickerOpen}
+          value={customDateKey ?? undefined}
+          title="Transaction Date"
+          onSelect={(iso) => {
+            setCustomDateKey(iso);
+            setDateOffsetDays(0);
+            setIsPending(false);
+          }}
+          onClear={() => {
+            setCustomDateKey(null);
+            setDateOffsetDays(0);
+          }}
+          onClose={() => setDatePickerOpen(false)}
+        />
 
         <CategoryPickerDialog
           visible={categoryPickerOpen}
@@ -1023,7 +1097,8 @@ const createStyles = (colors: AppColors) =>
   expressionText: {
     fontFamily: fontFamily.extrabold,
     fontSize: 32,
-    letterSpacing: -1,
+    lineHeight: 42,
+    letterSpacing: -0.8,
     fontVariant: ['tabular-nums'],
     color: colors.text,
   },
@@ -1219,7 +1294,7 @@ const createStyles = (colors: AppColors) =>
     gap: spacing.xs,
   },
   panelOption: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.card,
@@ -1227,6 +1302,10 @@ const createStyles = (colors: AppColors) =>
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  panelOptionIcon: {
+    flexDirection: 'row',
+    gap: 5,
   },
   panelOptionActive: {
     backgroundColor: colors.invertedBg,

@@ -97,6 +97,10 @@ export function BudgetsScreen() {
     state.monthlyBudgetMinor > 0
       ? Math.min(1, monthSpentMinor / state.monthlyBudgetMinor)
       : 0;
+  const monthlyPct =
+    state.monthlyBudgetMinor > 0
+      ? Math.round((monthSpentMinor / state.monthlyBudgetMinor) * 100)
+      : 0;
   const isMonthlyOver =
     state.monthlyBudgetMinor > 0 && monthSpentMinor >= state.monthlyBudgetMinor;
   const isMonthlyNear =
@@ -267,6 +271,29 @@ export function BudgetsScreen() {
                   omitDecimalsIfZero: true,
                 })}
               </Text>
+              <View
+                style={[
+                  styles.statusTag,
+                  isMonthlyOver
+                    ? styles.warningDanger
+                    : isMonthlyNear
+                    ? styles.warningSoft
+                    : { backgroundColor: colors.black, borderWidth: 1, borderColor: colors.border },
+                ]}>
+                <Text
+                  style={[
+                    styles.statusTagText,
+                    {
+                      color: isMonthlyOver
+                        ? colors.danger
+                        : isMonthlyNear
+                        ? colors.warning
+                        : colors.textMuted,
+                    },
+                  ]}>
+                  {monthlyPct}%
+                </Text>
+              </View>
             </View>
           )}
 
@@ -408,6 +435,7 @@ export function BudgetsScreen() {
             const period = cb.period ?? 'monthly';
             const spent = spendByCatAndPeriod(cb.categoryId, period);
             const ratio = cb.limitMinor > 0 ? Math.min(1, spent / cb.limitMinor) : 0;
+            const catPct = cb.limitMinor > 0 ? Math.round((spent / cb.limitMinor) * 100) : 0;
             const isOver = cb.limitMinor > 0 && spent >= cb.limitMinor;
             const isNear = cb.limitMinor > 0 && ratio >= 0.8 && !isOver;
             const isEditing = editingCatId === cb.categoryId;
@@ -443,21 +471,29 @@ export function BudgetsScreen() {
                   </View>
 
                   <View style={styles.catRight}>
-                    {(isOver || isNear) && (
-                      <View
+                    <View
+                      style={[
+                        styles.statusTag,
+                        isOver
+                          ? styles.warningDanger
+                          : isNear
+                          ? styles.warningSoft
+                          : { backgroundColor: colors.black, borderWidth: 1, borderColor: colors.border },
+                      ]}>
+                      <Text
                         style={[
-                          styles.statusTag,
-                          isOver ? styles.warningDanger : styles.warningSoft,
+                          styles.statusTagText,
+                          {
+                            color: isOver
+                              ? colors.danger
+                              : isNear
+                              ? colors.warning
+                              : colors.textMuted,
+                          },
                         ]}>
-                        <Text
-                          style={[
-                            styles.statusTagText,
-                            { color: isOver ? colors.danger : colors.warning },
-                          ]}>
-                          {isOver ? '100%' : '80%+'}
-                        </Text>
-                      </View>
-                    )}
+                        {catPct}%
+                      </Text>
+                    </View>
 
                     <TactilePressable
                       onPress={() => {

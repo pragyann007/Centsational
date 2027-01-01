@@ -47,7 +47,7 @@ const PERIOD_OPTIONS: { id: StatsPeriod; label: string }[] = [
 ];
 
 function formatCompactNet(amountMinor: number, currencyCode: string, hidden: boolean): string {
-  if (hidden) return '••';
+  if (hidden) return '***';
   const abs = Math.abs(amountMinor);
   if (abs === 0) return '';
   const isNeg = amountMinor < 0;
@@ -221,6 +221,17 @@ export function StatsScreen() {
 
   const maxFlow = Math.max(1, stats.totalIncomeMinor, stats.totalExpenseMinor);
   const maxPeriodCompare = Math.max(1, stats.totalExpenseMinor, prevStats.totalExpenseMinor);
+  const spendOfIncomePct =
+    stats.totalIncomeMinor > 0
+      ? Math.round((stats.totalExpenseMinor / stats.totalIncomeMinor) * 100)
+      : null;
+  const periodDeltaPct =
+    prevStats.totalExpenseMinor > 0
+      ? Math.round(
+          ((stats.totalExpenseMinor - prevStats.totalExpenseMinor) / prevStats.totalExpenseMinor) *
+            100
+        )
+      : null;
 
   // Net worth SVG chart geometry
   const trendWidth = 290;
@@ -458,7 +469,9 @@ export function StatsScreen() {
       {/* Income vs Expense + Period Comparison */}
       <View style={styles.card}>
         <View style={styles.cardHeader}>
-          <Text style={styles.cardEyebrow}>INCOME VS SPEND</Text>
+          <Text style={styles.cardEyebrow}>
+            INCOME VS SPEND{spendOfIncomePct !== null ? ` (${spendOfIncomePct}% spent)` : ''}
+          </Text>
           <Text
             style={[
               styles.netText,
@@ -513,7 +526,12 @@ export function StatsScreen() {
         {/* Period-over-Period Comparison */}
         <View style={styles.compareDivider} />
         <View style={styles.cardHeader}>
-          <Text style={styles.cardEyebrow}>VS PREVIOUS PERIOD</Text>
+          <Text style={styles.cardEyebrow}>
+            VS PREVIOUS PERIOD
+            {periodDeltaPct !== null
+              ? ` (${periodDeltaPct > 0 ? '+' : ''}${periodDeltaPct}%)`
+              : ''}
+          </Text>
           <Text style={styles.trendHint}>
             Avg/day{' '}
             {formatMinorUnits(dailyAverageExpenseMinor, state.currencyCode, {

@@ -6,24 +6,31 @@ import {
   Calendar,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
+  Clock,
   Download,
   ExternalLink,
   Eye,
   EyeOff,
   FolderCog,
   HelpCircle,
+  Mail,
   Moon,
   Plus,
   RefreshCw,
   ShieldCheck,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Linking,
+  Modal,
+  Pressable,
   ScrollView,
   Share,
   StyleSheet,
@@ -50,7 +57,7 @@ import { type AppColors, type AppTypography, fontFamily, radius, spacing } from 
 import { useAppTheme, useThemedStyles } from '@/theme/use-app-theme';
 import type { Wallet, WalletType } from '@/types/finance';
 import { formatMinorUnits, parseMajorToMinor } from '@/utils/money';
-import { syncSmartDailyReminder } from '@/utils/reminders';
+import { formatReminderTime, syncSmartDailyReminder } from '@/utils/reminders';
 
 export function MoreScreen() {
   const insets = useSafeAreaInsets();
@@ -60,6 +67,7 @@ export function MoreScreen() {
     state,
     toggleHideAmounts,
     toggleReminders,
+    setReminderTime,
     setCurrency,
     addWallet,
     addLendBorrow,
@@ -89,6 +97,9 @@ export function MoreScreen() {
   const [trustHelpOpen, setTrustHelpOpen] = useState(false);
   const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
   const [dueDatePickerOpen, setDueDatePickerOpen] = useState(false);
+  const [reminderPickerOpen, setReminderPickerOpen] = useState(false);
+  const [draftHour, setDraftHour] = useState(state.reminderHour);
+  const [draftMinute, setDraftMinute] = useState(state.reminderMinute);
 
   const { assets, liabilities } = useMemo(() => {
     const assetList: Wallet[] = [];
@@ -517,13 +528,21 @@ export function MoreScreen() {
           </View>
 
           <View style={[styles.rowItem, styles.rowDivider]}>
-            <View style={styles.rowLeft}>
+            <TactilePressable
+              onPress={() => {
+                setDraftHour(state.reminderHour);
+                setDraftMinute(state.reminderMinute);
+                setReminderPickerOpen(true);
+              }}
+              style={[styles.rowLeft, styles.flex]}>
               <Bell size={18} color={colors.text} strokeWidth={2} />
-              <View>
+              <View style={styles.flex}>
                 <Text style={styles.rowTitle}>Smart Daily Reminder</Text>
-                <Text style={styles.rowSub}>Skips days you already logged</Text>
+                <Text style={styles.rowSub}>
+                  {formatReminderTime(state.reminderHour, state.reminderMinute)} • Tap to change
+                </Text>
               </View>
-            </View>
+            </TactilePressable>
             <Switch
               value={state.remindersEnabled}
               onValueChange={(next) => {
@@ -532,6 +551,8 @@ export function MoreScreen() {
                   syncSmartDailyReminder({
                     enabled: true,
                     hasLoggedToday: false,
+                    hour: state.reminderHour,
+                    minute: state.reminderMinute,
                     requestPermission: true,
                   }).catch(() => {});
                 }
@@ -559,16 +580,6 @@ export function MoreScreen() {
               <Text style={styles.rowTitle}>Categories &amp; Sub-categories</Text>
             </View>
             <ChevronRight size={17} color={colors.textMuted} />
-          </TactilePressable>
-
-          <TactilePressable
-            onPress={() => setTrashOpen(true)}
-            style={[styles.rowItem, styles.rowDivider]}>
-            <View style={styles.rowLeft}>
-              <Trash2 size={18} color={colors.text} strokeWidth={2} />
-              <Text style={styles.rowTitle}>Trash Bin (30d)</Text>
-            </View>
-            <Text style={styles.rowSub}>{state.trash.length}</Text>
           </TactilePressable>
 
           <TactilePressable
@@ -632,6 +643,16 @@ export function MoreScreen() {
               <Text style={[styles.rowTitle, { color: colors.danger }]}>Reset Local Data</Text>
             </View>
           </TactilePressable>
+
+          <TactilePressable
+            onPress={() => setTrashOpen(true)}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <Trash2 size={18} color={colors.text} strokeWidth={2} />
+              <Text style={styles.rowTitle}>Trash Bin (30d)</Text>
+            </View>
+            <Text style={styles.rowSub}>{state.trash.length}</Text>
+          </TactilePressable>
         </View>
       </View>
 
@@ -663,6 +684,19 @@ export function MoreScreen() {
             <View>
               <Text style={styles.rowTitle}>Utsav Bhatta</Text>
               <Text style={styles.rowSub}>@utsav_bhatta_01 • Instagram</Text>
+            </View>
+            <ExternalLink size={16} color={colors.textMuted} />
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={() => handleOpenLink('mailto:qortello@gmail.com')}
+            style={[styles.rowItem, styles.rowDivider]}>
+            <View style={styles.rowLeft}>
+              <Mail size={16} color={colors.textMuted} />
+              <View>
+                <Text style={styles.rowTitle}>Support &amp; Contact</Text>
+                <Text style={styles.rowSub}>qortello@gmail.com</Text>
+              </View>
             </View>
             <ExternalLink size={16} color={colors.textMuted} />
           </TactilePressable>
@@ -714,6 +748,113 @@ export function MoreScreen() {
         visible={trustHelpOpen}
         onClose={() => setTrustHelpOpen(false)}
       />
+
+      <Modal
+        visible={reminderPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setReminderPickerOpen(false)}>
+        <Pressable
+          style={styles.timeBackdrop}
+          onPress={() => setReminderPickerOpen(false)}>
+          <Pressable style={styles.timeSheet} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.timeHeader}>
+              <View style={styles.rowLeft}>
+                <Clock size={17} color={colors.text} strokeWidth={2.2} />
+                <Text style={styles.timeTitle}>Daily Reminder Time</Text>
+              </View>
+              <TactilePressable
+                onPress={() => setReminderPickerOpen(false)}
+                hitSlop={8}
+                style={styles.timeCloseBtn}>
+                <X size={16} color={colors.text} />
+              </TactilePressable>
+            </View>
+
+            <Text style={styles.timeDisplay}>
+              {formatReminderTime(draftHour, draftMinute)}
+            </Text>
+
+            <View style={styles.timeStepperRow}>
+              <View style={styles.timeCol}>
+                <Text style={styles.timeColLabel}>HOUR</Text>
+                <View style={styles.timeControls}>
+                  <TactilePressable
+                    onPress={() => setDraftHour((h) => (h + 23) % 24)}
+                    style={styles.timeStepBtn}>
+                    <ChevronDown size={18} color={colors.text} />
+                  </TactilePressable>
+                  <Text style={styles.timeStepVal}>
+                    {String(draftHour).padStart(2, '0')}
+                  </Text>
+                  <TactilePressable
+                    onPress={() => setDraftHour((h) => (h + 1) % 24)}
+                    style={styles.timeStepBtn}>
+                    <ChevronUp size={18} color={colors.text} />
+                  </TactilePressable>
+                </View>
+              </View>
+
+              <View style={styles.timeCol}>
+                <Text style={styles.timeColLabel}>MINUTE</Text>
+                <View style={styles.timeControls}>
+                  <TactilePressable
+                    onPress={() => setDraftMinute((m) => (m + 55) % 60)}
+                    style={styles.timeStepBtn}>
+                    <ChevronDown size={18} color={colors.text} />
+                  </TactilePressable>
+                  <Text style={styles.timeStepVal}>
+                    {String(draftMinute).padStart(2, '0')}
+                  </Text>
+                  <TactilePressable
+                    onPress={() => setDraftMinute((m) => (m + 5) % 60)}
+                    style={styles.timeStepBtn}>
+                    <ChevronUp size={18} color={colors.text} />
+                  </TactilePressable>
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.timePresets}>
+              {[
+                { label: '9:00 AM', h: 9, m: 0 },
+                { label: '1:00 PM', h: 13, m: 0 },
+                { label: '8:30 PM', h: 20, m: 30 },
+                { label: '10:00 PM', h: 22, m: 0 },
+              ].map((preset) => {
+                const active = draftHour === preset.h && draftMinute === preset.m;
+                return (
+                  <TactilePressable
+                    key={preset.label}
+                    onPress={() => {
+                      setDraftHour(preset.h);
+                      setDraftMinute(preset.m);
+                    }}
+                    style={[styles.timePresetChip, active && styles.timePresetChipActive]}>
+                    <Text
+                      style={[
+                        styles.timePresetText,
+                        active && styles.timePresetTextActive,
+                      ]}>
+                      {preset.label}
+                    </Text>
+                  </TactilePressable>
+                );
+              })}
+            </View>
+
+            <TactilePressable
+              onPress={() => {
+                setReminderTime(draftHour, draftMinute);
+                setReminderPickerOpen(false);
+              }}
+              haptic="medium"
+              style={styles.timeSaveBtn}>
+              <Text style={styles.timeSaveText}>Save Reminder Time</Text>
+            </TactilePressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </ScrollView>
   );
 }
@@ -981,5 +1122,119 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.bold,
     fontSize: 12,
     color: colors.text,
+  },
+  timeBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: spacing.lg,
+  },
+  timeSheet: {
+    width: '100%',
+    maxWidth: 360,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.borderStrong,
+    borderRadius: radius.xl,
+    borderCurve: 'continuous',
+    padding: spacing.lg,
+    gap: spacing.md,
+  },
+  timeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  timeTitle: {
+    ...typography.h3,
+  },
+  timeCloseBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.pill,
+    backgroundColor: colors.cardElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeDisplay: {
+    ...typography.amountHero,
+    textAlign: 'center',
+  },
+  timeStepperRow: {
+    flexDirection: 'row',
+    gap: spacing.md,
+  },
+  timeCol: {
+    flex: 1,
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
+  timeColLabel: {
+    ...typography.micro,
+    letterSpacing: 0.8,
+  },
+  timeControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  timeStepBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.md,
+    backgroundColor: colors.cardElevated,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeStepVal: {
+    fontFamily: fontFamily.bold,
+    fontSize: 20,
+    fontVariant: ['tabular-nums'],
+    color: colors.text,
+    minWidth: 30,
+    textAlign: 'center',
+  },
+  timePresets: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs,
+    justifyContent: 'center',
+  },
+  timePresetChip: {
+    minHeight: 36,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.pill,
+    backgroundColor: colors.black,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timePresetChipActive: {
+    backgroundColor: colors.invertedBg,
+    borderColor: colors.invertedBg,
+  },
+  timePresetText: {
+    fontFamily: fontFamily.semibold,
+    fontSize: 12,
+    color: colors.textMuted,
+  },
+  timePresetTextActive: {
+    color: colors.invertedText,
+  },
+  timeSaveBtn: {
+    minHeight: 48,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  timeSaveText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 14,
+    color: colors.invertedText,
   },
 });

@@ -1,5 +1,6 @@
 import Storage from 'expo-sqlite/kv-store';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from 'react';
+import { AppState } from 'react-native';
 
 import { DEFAULT_FAVORITES, STARTER_CATEGORIES } from '@/constants/categories';
 import { deleteReceiptFile, pruneOrphanedReceipts } from '@/utils/receipts';
@@ -64,6 +65,8 @@ const INITIAL_STATE: PersistedAppState = {
   favorites: DEFAULT_FAVORITES,
   hideAmounts: false,
   remindersEnabled: true,
+  reminderHour: 20,
+  reminderMinute: 30,
 };
 
 function generateId(prefix: string): string {
@@ -166,6 +169,14 @@ function migratePersistedState(raw: Partial<PersistedAppState>): PersistedAppSta
       Array.isArray(raw.favorites) && raw.favorites.length > 0
         ? raw.favorites
         : INITIAL_STATE.favorites,
+    reminderHour:
+      typeof raw.reminderHour === 'number' && Number.isFinite(raw.reminderHour)
+        ? Math.min(23, Math.max(0, Math.trunc(raw.reminderHour)))
+        : 20,
+    reminderMinute:
+      typeof raw.reminderMinute === 'number' && Number.isFinite(raw.reminderMinute)
+        ? Math.min(59, Math.max(0, Math.trunc(raw.reminderMinute)))
+        : 30,
   };
 }
 
@@ -202,6 +213,7 @@ type Action =
   | { type: 'TOGGLE_THEME_MODE' }
   | { type: 'TOGGLE_HIDE_AMOUNTS' }
   | { type: 'TOGGLE_REMINDERS' }
+  | { type: 'SET_REMINDER_TIME'; payload: { hour: number; minute: number } }
   | { type: 'ADD_TRANSACTION'; payload: Omit<Transaction, 'id' | 'createdAt'> & { createdAt?: string } }
   | { type: 'UPDATE_TRANSACTION'; payload: Transaction }
   | { type: 'DUPLICATE_TRANSACTION'; payload: string }
@@ -340,6 +352,16 @@ function reducer(state: InternalStoreState, action: Action): InternalStoreState 
       return {
         ...state,
         persisted: { ...persisted, remindersEnabled: !persisted.remindersEnabled },
+      };
+
+    case 'SET_REMINDER_TIME':
+      return {
+        ...state,
+        persisted: {
+          ...persisted,
+          reminderHour: Math.min(23, Math.max(0, Math.trunc(action.payload.hour))),
+          reminderMinute: Math.min(59, Math.max(0, Math.trunc(action.payload.minute))),
+        },
       };
 
     case 'ADD_TRANSACTION': {
@@ -870,6 +892,7 @@ interface AppStoreContextValue {
   toggleThemeMode: () => void;
   toggleHideAmounts: () => void;
   toggleReminders: () => void;
+  setReminderTime: (hour: number, minute: number) => void;
   addTransaction: (tx: Omit<Transaction, 'id' | 'createdAt'> & { createdAt?: string }) => void;
   updateTransaction: (tx: Transaction) => void;
   duplicateTransaction: (id: string) => void;
@@ -953,16 +976,40 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
     [internal.persisted.transactions, todayKey]
   );
 
-  // Smart Daily Reminder: skips today automatically if the user already logged
+  // Smart Daily Reminder: skips today automatically if the user already logged or re-opened on a new day
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const sync = () => {
+      const currentKey = toLocalDateKey();
+      const loggedToday = internal.persisted.transactions.some(
+        (tx) => toLocalDateKey(new Date(tx.createdAt)) === currentKey
+      );
+      const noSpendToday = internal.persisted.habits.noSpendDates.includes(currentKey);
       syncSmartDailyReminder({
         enabled: internal.persisted.remindersEnabled,
-        hasLoggedToday,
+        hasLoggedToday: loggedToday || noSpendToday,
+        hour: internal.persisted.reminderHour,
+        minute: internal.persisted.reminderMinute,
       }).catch(() => {});
-    }, 600);
-    return () => clearTimeout(timer);
-  }, [internal.persisted.remindersEnabled, hasLoggedToday]);
+    };
+
+    const timer = setTimeout(sync, 600);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        sync();
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [
+    internal.persisted.habits.noSpendDates,
+    internal.persisted.reminderHour,
+    internal.persisted.reminderMinute,
+    internal.persisted.remindersEnabled,
+    internal.persisted.transactions,
+    hasLoggedToday,
+  ]);
 
   useEffect(() => {
     if (!internal.lastDeletedTransaction) return;
@@ -1076,6 +1123,11 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
 
   const toggleHideAmounts = useCallback(() => dispatch({ type: 'TOGGLE_HIDE_AMOUNTS' }), []);
   const toggleReminders = useCallback(() => dispatch({ type: 'TOGGLE_REMINDERS' }), []);
+  const setReminderTime = useCallback(
+    (hour: number, minute: number) =>
+      dispatch({ type: 'SET_REMINDER_TIME', payload: { hour, minute } }),
+    []
+  );
 
   const addTransaction = useCallback(
     (tx: Omit<Transaction, 'id' | 'createdAt'> & { createdAt?: string }) =>
@@ -1256,6 +1308,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       toggleThemeMode,
       toggleHideAmounts,
       toggleReminders,
+      setReminderTime,
       addTransaction,
       updateTransaction,
       duplicateTransaction,
@@ -1305,6 +1358,7 @@ export function AppStoreProvider({ children }: { children: React.ReactNode }) {
       toggleThemeMode,
       toggleHideAmounts,
       toggleReminders,
+      setReminderTime,
       addTransaction,
       updateTransaction,
       duplicateTransaction,

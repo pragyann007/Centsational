@@ -171,4 +171,6 @@ export interface PersistedAppState {
   favorites: QuickFavorite[];
   hideAmounts: boolean;
   remindersEnabled: boolean;
+  reminderHour: number;
+  reminderMinute: number;
 }

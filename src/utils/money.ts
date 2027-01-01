@@ -9,7 +9,7 @@ export interface CurrencyMeta {
 }
 
 export const CURRENCIES: CurrencyMeta[] = [
-  { code: 'NPR', symbol: 'Rs.', name: 'Nepalese Rupee', minorUnits: 2, flag: '🇳🇵' },
+  { code: 'NPR', symbol: 'रू', name: 'Nepalese Rupee', minorUnits: 2, flag: '🇳🇵' },
   { code: 'USD', symbol: '$', name: 'US Dollar', minorUnits: 2, flag: '🇺🇸' },
   { code: 'EUR', symbol: '€', name: 'Euro', minorUnits: 2, flag: '🇪🇺' },
   { code: 'GBP', symbol: '£', name: 'British Pound', minorUnits: 2, flag: '🇬🇧' },
@@ -43,7 +43,7 @@ export function formatMinorUnits(
 ): string {
   const meta = getCurrencyMeta(currencyCode);
   if (options?.hidden) {
-    return `${meta.symbol} ••••`;
+    return `${meta.symbol} ***`;
   }
 
   const safeInt = Math.trunc(amountMinor);

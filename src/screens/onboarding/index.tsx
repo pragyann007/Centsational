@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { ArrowLeft, Check, Search } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, Check, Search } from 'lucide-react-native';
 import React, { useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
@@ -212,8 +212,7 @@ export function OnboardingScreen() {
               </View>
               <Text style={styles.heroHeadline}>Make sense of your cents</Text>
               <Text style={styles.heroSubtext}>
-                Every rupee, accounted for. Zero servers, zero data leaks, zero bank logins. Just
-                clean local math.
+                Every cent accounted for.
               </Text>
             </View>
 
@@ -222,7 +221,7 @@ export function OnboardingScreen() {
                 onPress={() => setStep(2)}
                 style={styles.primaryCta}
                 haptic="medium">
-                <Text style={styles.primaryCtaText}>Let&apos;s roll</Text>
+                <Text style={styles.primaryCtaText}>Let&apos;s roll!</Text>
               </TactilePressable>
             </View>
           </Animated.View>
@@ -375,7 +374,7 @@ export function OnboardingScreen() {
 
             <View style={styles.bottomAction}>
               <TactilePressable onPress={() => setStep(4)} style={styles.primaryCta}>
-                <Text style={styles.primaryCtaText}>Almost there</Text>
+                <Text style={styles.primaryCtaText}>Almost there!</Text>
               </TactilePressable>
             </View>
           </Animated.View>
@@ -450,9 +449,10 @@ export function OnboardingScreen() {
             <View style={styles.stepFourActions}>
               <TactilePressable
                 onPress={() => handleFinish(true)}
-                style={styles.primaryCta}
+                style={[styles.primaryCta, styles.primaryCtaRow]}
                 haptic="medium">
                 <Text style={styles.primaryCtaText}>Save &amp; Start</Text>
+                <ArrowRight size={18} color={colors.invertedText} strokeWidth={2.5} />
               </TactilePressable>
 
               <TactilePressable
@@ -821,6 +821,10 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: spacing.xl,
+  },
+  primaryCtaRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
   },
   primaryCtaText: {
     fontFamily: fontFamily.bold,

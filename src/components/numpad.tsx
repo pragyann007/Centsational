@@ -1,5 +1,5 @@
 import { Delete } from 'lucide-react-native';
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { TactilePressable } from '@/components/tactile-pressable';
@@ -11,6 +11,7 @@ interface NumpadProps {
   onChange: (next: string) => void;
   showOperators?: boolean;
   compact?: boolean;
+  maxDecimals?: number;
 }
 
 const FULL_ROWS = [
@@ -32,45 +33,140 @@ const DISPLAY_LABEL: Record<string, string> = {
   '/': '÷',
 };
 
-export function Numpad({ value, onChange, showOperators = true, compact = false }: NumpadProps) {
+const SAME_KEY_DEBOUNCE_MS = 55;
+
+interface NumpadKeyProps {
+  keyId: string;
+  compact: boolean;
+  isOp: boolean;
+  isBack: boolean;
+  iconColor: string;
+  styles: ReturnType<typeof createStyles>;
+  onKeyPress: (key: string) => void;
+  onBackLongPress?: () => void;
+}
+
+const NumpadKey = React.memo(function NumpadKey({
+  keyId,
+  compact,
+  isOp,
+  isBack,
+  iconColor,
+  styles,
+  onKeyPress,
+  onBackLongPress,
+}: NumpadKeyProps) {
+  const handlePress = useCallback(() => {
+    onKeyPress(keyId);
+  }, [keyId, onKeyPress]);
+
+  return (
+    <TactilePressable
+      haptic="selection"
+      scaleTo={0.94}
+      onPress={handlePress}
+      onLongPress={isBack ? onBackLongPress : undefined}
+      hitSlop={4}
+      accessibilityLabel={isBack ? 'Backspace' : `Key ${DISPLAY_LABEL[keyId] ?? keyId}`}
+      style={[
+        styles.key,
+        compact && styles.keyCompact,
+        isOp && styles.keyOperator,
+      ]}>
+      {isBack ? (
+        <Delete size={compact ? 18 : 20} color={iconColor} strokeWidth={2} />
+      ) : (
+        <Text
+          style={[
+            styles.keyText,
+            compact && styles.keyTextCompact,
+            isOp && styles.keyOperatorText,
+          ]}>
+          {DISPLAY_LABEL[keyId] ?? keyId}
+        </Text>
+      )}
+    </TactilePressable>
+  );
+});
+
+export const Numpad = React.memo(function Numpad({
+  value,
+  onChange,
+  showOperators = true,
+  compact = false,
+  maxDecimals = 2,
+}: NumpadProps) {
   const { colors } = useAppTheme();
   const styles = useThemedStyles(createStyles);
   const rows = showOperators ? FULL_ROWS : COMPACT_ROWS;
 
-  const handleKey = (key: string) => {
-    if (key === 'BACK') {
-      onChange(value.slice(0, -1));
-      return;
-    }
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const lastTapRef = useRef<{ key: string; ts: number }>({ key: '', ts: 0 });
 
-    const isOp = /^[+\-*/]$/.test(key);
-    if (isOp) {
-      if (!value) return;
-      const last = value[value.length - 1];
-      if (/^[+\-*/.]$/.test(last)) {
-        onChange(value.slice(0, -1) + key);
-      } else {
-        onChange(value + key);
+  const handleClear = useCallback(() => {
+    onChangeRef.current('');
+  }, []);
+
+  const handleKey = useCallback(
+    (key: string) => {
+      const now = Date.now();
+      if (
+        key !== 'BACK' &&
+        lastTapRef.current.key === key &&
+        now - lastTapRef.current.ts < SAME_KEY_DEBOUNCE_MS
+      ) {
+        return;
       }
-      return;
-    }
+      lastTapRef.current = { key, ts: now };
 
-    if (key === '.') {
-      const segments = value.split(/[+\-*/]/);
+      const current = valueRef.current;
+
+      if (key === 'BACK') {
+        onChangeRef.current(current.slice(0, -1));
+        return;
+      }
+
+      const isOp = /^[+\-*/]$/.test(key);
+      if (isOp) {
+        if (!current) return;
+        const last = current[current.length - 1];
+        if (/^[+\-*/.]$/.test(last)) {
+          onChangeRef.current(current.slice(0, -1) + key);
+        } else {
+          onChangeRef.current(current + key);
+        }
+        return;
+      }
+
+      if (key === '.') {
+        const segments = current.split(/[+\-*/]/);
+        const currentSegment = segments[segments.length - 1] ?? '';
+        if (currentSegment.includes('.')) return;
+        onChangeRef.current(currentSegment === '' ? `${current}0.` : `${current}.`);
+        return;
+      }
+
+      // Prevent excessive length
+      if (current.length >= 24) return;
+
+      const segments = current.split(/[+\-*/]/);
       const currentSegment = segments[segments.length - 1] ?? '';
-      if (currentSegment.includes('.')) return;
-      onChange(currentSegment === '' ? `${value}0.` : `${value}.`);
-      return;
-    }
+      const dotIdx = currentSegment.indexOf('.');
+      if (dotIdx !== -1 && currentSegment.length - dotIdx - 1 >= maxDecimals) {
+        return;
+      }
 
-    // Prevent excessive length
-    if (value.length >= 24) return;
-    if (value === '0') {
-      onChange(key);
-      return;
-    }
-    onChange(value + key);
-  };
+      if (current === '0') {
+        onChangeRef.current(key);
+        return;
+      }
+      onChangeRef.current(current + key);
+    },
+    [maxDecimals]
+  );
 
   return (
     <View style={[styles.grid, compact && styles.gridCompact]}>
@@ -80,38 +176,24 @@ export function Numpad({ value, onChange, showOperators = true, compact = false 
             const isOp = /^[+\-*/]$/.test(key);
             const isBack = key === 'BACK';
             return (
-              <TactilePressable
+              <NumpadKey
                 key={key}
-                haptic="selection"
-                scaleTo={0.94}
-                onPress={() => handleKey(key)}
-                onLongPress={isBack ? () => onChange('') : undefined}
-                accessibilityLabel={isBack ? 'Backspace' : `Key ${DISPLAY_LABEL[key] ?? key}`}
-                style={[
-                  styles.key,
-                  compact && styles.keyCompact,
-                  isOp && styles.keyOperator,
-                ]}>
-                {isBack ? (
-                  <Delete size={compact ? 18 : 20} color={colors.text} strokeWidth={2} />
-                ) : (
-                  <Text
-                    style={[
-                      styles.keyText,
-                      compact && styles.keyTextCompact,
-                      isOp && styles.keyOperatorText,
-                    ]}>
-                    {DISPLAY_LABEL[key] ?? key}
-                  </Text>
-                )}
-              </TactilePressable>
+                keyId={key}
+                compact={compact}
+                isOp={isOp}
+                isBack={isBack}
+                iconColor={colors.text}
+                styles={styles}
+                onKeyPress={handleKey}
+                onBackLongPress={isBack ? handleClear : undefined}
+              />
             );
           })}
         </View>
       ))}
     </View>
   );
-}
+});
 
 const createStyles = (colors: AppColors) =>
   StyleSheet.create({

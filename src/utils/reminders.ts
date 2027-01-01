@@ -1,18 +1,28 @@
 import * as Notifications from 'expo-notifications';
 
-const REMINDER_HOUR = 20;
-const REMINDER_MINUTE = 30;
+const DEFAULT_REMINDER_HOUR = 20;
+const DEFAULT_REMINDER_MINUTE = 30;
+
+export function formatReminderTime(hour: number, minute: number): string {
+  const safeHour = Number.isFinite(hour) ? Math.min(23, Math.max(0, Math.trunc(hour))) : DEFAULT_REMINDER_HOUR;
+  const safeMinute = Number.isFinite(minute) ? Math.min(59, Math.max(0, Math.trunc(minute))) : DEFAULT_REMINDER_MINUTE;
+  const period = safeHour >= 12 ? 'PM' : 'AM';
+  const displayHour = safeHour % 12 === 0 ? 12 : safeHour % 12;
+  return `${displayHour}:${String(safeMinute).padStart(2, '0')} ${period}`;
+}
 
 /**
  * Syncs the local Smart Daily Log Reminder:
  * - Cancels any pending daily log reminder first.
  * - If disabled, leaves reminders cleared.
  * - If enabled and the user already logged today (`hasLoggedToday`), skips today
- *   and schedules for tomorrow at 20:30 local time.
+ *   and schedules for tomorrow at the chosen local time.
  */
 export async function syncSmartDailyReminder(opts: {
   enabled: boolean;
   hasLoggedToday: boolean;
+  hour?: number;
+  minute?: number;
   requestPermission?: boolean;
 }): Promise<boolean> {
   if (process.env.EXPO_OS !== 'ios' && process.env.EXPO_OS !== 'android') {
@@ -37,13 +47,22 @@ export async function syncSmartDailyReminder(opts: {
       return false;
     }
 
+    const safeHour =
+      typeof opts.hour === 'number' && Number.isFinite(opts.hour)
+        ? Math.min(23, Math.max(0, Math.trunc(opts.hour)))
+        : DEFAULT_REMINDER_HOUR;
+    const safeMinute =
+      typeof opts.minute === 'number' && Number.isFinite(opts.minute)
+        ? Math.min(59, Math.max(0, Math.trunc(opts.minute)))
+        : DEFAULT_REMINDER_MINUTE;
+
     const now = new Date();
     const target = new Date(
       now.getFullYear(),
       now.getMonth(),
       now.getDate(),
-      REMINDER_HOUR,
-      REMINDER_MINUTE,
+      safeHour,
+      safeMinute,
       0,
       0
     );
