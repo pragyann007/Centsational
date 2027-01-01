@@ -53,6 +53,10 @@ function ThemedRootContent() {
             }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen
+              name="more"
+              options={{ animation: 'slide_from_right' }}
+            />
+            <Stack.Screen
               name="onboarding"
               options={{ animation: 'fade', gestureEnabled: false }}
             />

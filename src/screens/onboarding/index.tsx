@@ -210,9 +210,9 @@ export function OnboardingScreen() {
               <View style={styles.badgePill}>
                 <Text style={styles.badgeText}>100% OFFLINE • ZERO SERVERS</Text>
               </View>
-              <Text style={styles.heroHeadline}>Money stuff,{'\n'}minus the boring.</Text>
+              <Text style={styles.heroHeadline}>Make sense of your cents</Text>
               <Text style={styles.heroSubtext}>
-                Every rupee, accounted for. Zero servers, zero data leaks, zero bank logins—just
+                Every rupee, accounted for. Zero servers, zero data leaks, zero bank logins. Just
                 clean local math.
               </Text>
             </View>
@@ -293,7 +293,7 @@ export function OnboardingScreen() {
 
             <View style={styles.bottomAction}>
               <TactilePressable onPress={() => setStep(3)} style={styles.primaryCta}>
-                <Text style={styles.primaryCtaText}>Next — Wallets</Text>
+                <Text style={styles.primaryCtaText}>Next: Wallets</Text>
               </TactilePressable>
             </View>
           </Animated.View>

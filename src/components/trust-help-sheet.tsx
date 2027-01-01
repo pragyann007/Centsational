@@ -24,7 +24,7 @@ interface TrustHelpSheetProps {
 const FAQ_ITEMS = [
   {
     q: 'Why do Transfers not show in Spending?',
-    a: 'Moving money between Cash, Bank, or Card settles a balance—it is not a new expense. Keeping transfers separate keeps your monthly spend accurate.',
+    a: 'Moving money between Cash, Bank, or Card settles a balance, not a new expense. Keeping transfers separate keeps your monthly spend accurate.',
   },
   {
     q: 'What happens when I delete a transaction?',
@@ -124,7 +124,7 @@ export function TrustHelpSheet({ visible, onClose }: TrustHelpSheetProps) {
                 <View style={styles.flex}>
                   <Text style={styles.permTitle}>Notifications (Optional)</Text>
                   <Text style={styles.permBody}>
-                    Used only for your local 8:30 PM Smart Reminder—automatically skipped on days
+                    Used only for your local 8:30 PM Smart Reminder, automatically skipped on days
                     you already logged.
                   </Text>
                 </View>

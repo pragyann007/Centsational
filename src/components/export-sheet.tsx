@@ -277,7 +277,7 @@ export function ExportSheet({ visible, onClose, initialRange }: ExportSheetProps
             <View style={styles.maskedNotice}>
               <EyeOff size={15} color={colors.text} strokeWidth={2} />
               <Text style={styles.maskedNoticeText}>
-                Hide Amounts is ON — exported numbers will be masked for privacy.
+                Hide Amounts is ON: exported numbers will be masked for privacy.
               </Text>
             </View>
           )}

@@ -296,8 +296,8 @@ export function BudgetsScreen() {
                   { color: isMonthlyOver ? colors.danger : colors.warning },
                 ]}>
                 {isMonthlyOver
-                  ? '100% hit — you passed this month’s limit.'
-                  : '80%+ used — ease up a bit for the rest of the month.'}
+                  ? '100% hit: you passed this month’s limit.'
+                  : '80%+ used: ease up a bit for the rest of the month.'}
               </Text>
             </View>
           )}

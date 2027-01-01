@@ -1,4 +1,4 @@
-import { BarChart2, Home, Plus, Shapes, Target, WalletCards } from 'lucide-react-native';
+import { BarChart2, Home, Plus, Shapes, Target } from 'lucide-react-native';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -49,12 +49,6 @@ const TAB_CONFIG: Record<
     label: 'Budgets',
     renderIcon: (color, active) => (
       <Target size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
-    ),
-  },
-  more: {
-    label: 'More',
-    renderIcon: (color, active) => (
-      <WalletCards size={19} color={color} strokeWidth={active ? 2.4 : 1.9} />
     ),
   },
 };
@@ -184,21 +178,22 @@ const createStyles = (colors: AppColors) =>
       color: colors.text,
     },
     addBtnWrap: {
-      minWidth: 48,
+      flex: 1,
+      minWidth: 44,
       minHeight: 48,
       alignItems: 'center',
       justifyContent: 'center',
-      paddingHorizontal: 2,
-      marginTop: -10,
+      marginTop: -12,
     },
     addBtn: {
-      width: 48,
-      height: 48,
+      width: 52,
+      height: 52,
       borderRadius: radius.pill,
       backgroundColor: colors.invertedBg,
       borderWidth: 2,
       borderColor: colors.black,
       alignItems: 'center',
       justifyContent: 'center',
+      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.28)',
     },
   });

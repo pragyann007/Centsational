@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import {
+  ArrowLeft,
   Bell,
   Calendar,
   CalendarClock,
@@ -183,6 +184,15 @@ export function MoreScreen() {
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}>
       <View style={styles.brandHeader}>
+        {router.canGoBack() && (
+          <TactilePressable
+            onPress={() => router.back()}
+            hitSlop={8}
+            accessibilityLabel="Go back"
+            style={styles.backBtn}>
+            <ArrowLeft size={20} color={colors.text} strokeWidth={2.2} />
+          </TactilePressable>
+        )}
         <View style={styles.brandHeaderIconWrap}>
           <Image
             source={require('@/images/app-icon-logo-icon-transparent-white.png')}
@@ -191,7 +201,7 @@ export function MoreScreen() {
             cachePolicy="memory-disk"
           />
         </View>
-        <View>
+        <View style={styles.flex}>
           <Text style={styles.title}>More</Text>
           <Text style={styles.subtitle}>Accounts, IOUs, categories &amp; local backup</Text>
         </View>
@@ -631,7 +641,7 @@ export function MoreScreen() {
         <View style={styles.card}>
           <Text style={styles.aboutStudioTitle}>Qortello</Text>
           <Text style={styles.aboutStudioBody}>
-            Qortello is an independent product studio building fast, offline-first tools—starting
+            Qortello is an independent product studio building fast, offline-first tools, starting
             with Centsational.
           </Text>
 
@@ -728,6 +738,16 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.md,
+  },
+  backBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   brandHeaderIconWrap: {
     width: 40,

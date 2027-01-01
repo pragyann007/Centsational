@@ -780,7 +780,7 @@ export async function exportAndShareReport(req: ExportRequest): Promise<ExportRe
       throw new ExportPipelineError({
         code: 'EXP_FILE_WRITE',
         userTitle: 'Could not save Excel file',
-        userMessage: 'Try exporting CSV instead — it works everywhere and uses less memory.',
+        userMessage: 'Try exporting CSV instead. It works everywhere and uses less memory.',
         canFallbackToCsv: true,
         cause: err,
       });

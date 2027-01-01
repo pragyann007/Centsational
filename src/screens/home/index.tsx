@@ -1,7 +1,7 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { type Href, router } from 'expo-router';
-import { Bell, BellOff, CalendarCheck, CalendarClock, Check, Eye, EyeOff, Flame, Plus, RotateCcw, Search, Zap } from 'lucide-react-native';
+import { Bell, BellOff, CalendarCheck, CalendarClock, Check, Eye, EyeOff, Flame, Menu, Plus, RotateCcw, Search, Zap } from 'lucide-react-native';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ScrollView,
@@ -234,6 +234,16 @@ export function HomeScreen() {
             ) : (
               <BellOff size={18} color={colors.textMuted} strokeWidth={2} />
             )}
+          </TactilePressable>
+
+          <TactilePressable
+            onPress={() => router.push('/more' as Href)}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="More settings, accounts, and tools"
+            style={styles.moreBtn}>
+            <Menu size={16} color={colors.invertedText} strokeWidth={2.4} />
+            <Text style={styles.moreBtnText}>More</Text>
           </TactilePressable>
         </View>
       </View>
@@ -646,7 +656,8 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
   },
   topActions: {
     flexDirection: 'row',
-    gap: spacing.xs,
+    alignItems: 'center',
+    gap: 6,
   },
   iconBtn: {
     width: 44,
@@ -657,6 +668,21 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  moreBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    minHeight: 44,
+    paddingHorizontal: spacing.sm + 2,
+    borderRadius: radius.pill,
+    backgroundColor: colors.invertedBg,
+  },
+  moreBtnText: {
+    fontFamily: fontFamily.bold,
+    fontSize: 12,
+    color: colors.invertedText,
   },
   heroCard: {
     backgroundColor: colors.card,
