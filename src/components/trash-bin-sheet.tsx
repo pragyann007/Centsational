@@ -36,13 +36,17 @@ export function TrashBinSheet({ visible, onClose }: TrashBinSheetProps) {
           },
         ]}>
         <View style={styles.header}>
-          <View>
-            <Text style={styles.title}>Trash Bin</Text>
+          <View style={styles.headerTitleWrap}>
+            <View style={styles.headerTitleRow}>
+              <Trash2 size={18} color={colors.danger} strokeWidth={2.2} />
+              <Text style={[styles.title, { color: colors.danger }]}>Trash Bin</Text>
+            </View>
             <Text style={styles.subtitle}>Kept locally for 30 days before auto-purge</Text>
           </View>
           <View style={styles.headerActions}>
             {state.trash.length > 0 && (
               <TactilePressable onPress={emptyTrash} style={styles.emptyBtn}>
+                <Trash2 size={13} color={colors.danger} strokeWidth={2.2} />
                 <Text style={styles.emptyBtnText}>Empty</Text>
               </TactilePressable>
             )}
@@ -124,6 +128,15 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  headerTitleWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  headerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+  },
   title: {
     ...typography.h2,
   },
@@ -136,10 +149,15 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     gap: spacing.xs,
   },
   emptyBtn: {
-    minHeight: 36,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 44,
     paddingHorizontal: spacing.md,
     borderRadius: radius.pill,
     backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.danger,
     justifyContent: 'center',
   },
   emptyBtnText: {
@@ -224,8 +242,12 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     color: colors.invertedText,
   },
   purgeBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
+    borderRadius: radius.pill,
+    backgroundColor: colors.dangerBg,
+    borderWidth: 1,
+    borderColor: colors.danger,
     alignItems: 'center',
     justifyContent: 'center',
   },

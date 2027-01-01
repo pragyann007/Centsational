@@ -80,6 +80,7 @@ export function MoreScreen() {
   const [walletName, setWalletName] = useState('');
   const [walletType, setWalletType] = useState<WalletType>('bank');
   const [walletBalance, setWalletBalance] = useState('');
+  const [walletError, setWalletError] = useState(false);
   const [selectedWallet, setSelectedWallet] = useState<Wallet | null>(null);
 
   const [addingLedger, setAddingLedger] = useState(false);
@@ -87,8 +88,10 @@ export function MoreScreen() {
   const [ledgerAmount, setLedgerAmount] = useState('');
   const [ledgerDueDate, setLedgerDueDate] = useState('');
   const [ledgerDir, setLedgerDir] = useState<'lent' | 'borrowed'>('lent');
+  const [ledgerError, setLedgerError] = useState<{ person?: boolean; amount?: boolean } | null>(null);
   const [repayingId, setRepayingId] = useState<string | null>(null);
   const [repayAmount, setRepayAmount] = useState('');
+  const [repayError, setRepayError] = useState(false);
 
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -115,7 +118,10 @@ export function MoreScreen() {
   }, [state.wallets]);
 
   const handleAddWallet = () => {
-    if (!walletName.trim()) return;
+    if (!walletName.trim()) {
+      setWalletError(true);
+      return;
+    }
     addWallet({
       name: walletName.trim(),
       type: walletType,
@@ -123,12 +129,18 @@ export function MoreScreen() {
     });
     setWalletName('');
     setWalletBalance('');
+    setWalletError(false);
     setAddingWallet(false);
   };
 
   const handleAddLedger = () => {
     const minor = parseMajorToMinor(ledgerAmount, state.currencyCode);
-    if (!person.trim() || minor <= 0) return;
+    const missingPerson = !person.trim();
+    const missingAmount = !ledgerAmount.trim() || minor <= 0;
+    if (missingPerson || missingAmount) {
+      setLedgerError({ person: missingPerson, amount: missingAmount });
+      return;
+    }
     addLendBorrow({
       person: person.trim(),
       direction: ledgerDir,
@@ -139,15 +151,20 @@ export function MoreScreen() {
     setPerson('');
     setLedgerAmount('');
     setLedgerDueDate('');
+    setLedgerError(null);
     setAddingLedger(false);
   };
 
   const handleRecordRepayment = (id: string) => {
     const minor = parseMajorToMinor(repayAmount, state.currencyCode);
-    if (minor <= 0) return;
+    if (!repayAmount.trim() || minor <= 0) {
+      setRepayError(true);
+      return;
+    }
     recordDebtRepayment(id, minor);
     setRepayingId(null);
     setRepayAmount('');
+    setRepayError(false);
   };
 
   const handleExport = async () => {
@@ -254,11 +271,17 @@ export function MoreScreen() {
 
             <TextInput
               value={walletName}
-              onChangeText={setWalletName}
+              onChangeText={(t) => {
+                setWalletName(t);
+                if (walletError && t.trim()) setWalletError(false);
+              }}
               placeholder="Account name (e.g. Digital Wallet, Visa)"
               placeholderTextColor={colors.textSubtle}
-              style={styles.input}
+              style={[styles.input, walletError && styles.inputError]}
             />
+            {walletError && (
+              <Text style={styles.errorText}>Write something before submitting.</Text>
+            )}
             <View style={styles.inlineRow}>
               <TextInput
                 value={walletBalance}
@@ -358,10 +381,15 @@ export function MoreScreen() {
             </View>
             <TextInput
               value={person}
-              onChangeText={setPerson}
+              onChangeText={(t) => {
+                setPerson(t);
+                if (ledgerError?.person && t.trim()) {
+                  setLedgerError((prev) => (prev ? { ...prev, person: false } : null));
+                }
+              }}
               placeholder="Name (e.g. Aarav)"
               placeholderTextColor={colors.textSubtle}
-              style={styles.input}
+              style={[styles.input, ledgerError?.person && styles.inputError]}
             />
             <TactilePressable
               onPress={() => setDueDatePickerOpen(true)}
@@ -378,16 +406,25 @@ export function MoreScreen() {
             <View style={styles.inlineRow}>
               <TextInput
                 value={ledgerAmount}
-                onChangeText={(t) => setLedgerAmount(t.replace(/[^0-9.]/g, ''))}
+                onChangeText={(t) => {
+                  const clean = t.replace(/[^0-9.]/g, '');
+                  setLedgerAmount(clean);
+                  if (ledgerError?.amount && clean.trim()) {
+                    setLedgerError((prev) => (prev ? { ...prev, amount: false } : null));
+                  }
+                }}
                 keyboardType="decimal-pad"
                 placeholder="Amount"
                 placeholderTextColor={colors.textSubtle}
-                style={[styles.input, styles.flex]}
+                style={[styles.input, styles.flex, ledgerError?.amount && styles.inputError]}
               />
               <TactilePressable onPress={handleAddLedger} style={styles.confirmBtn}>
                 <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
               </TactilePressable>
             </View>
+            {(ledgerError?.person || ledgerError?.amount) && (
+              <Text style={styles.errorText}>Write something before submitting.</Text>
+            )}
           </View>
         )}
 
@@ -454,29 +491,39 @@ export function MoreScreen() {
                   </TactilePressable>
 
                   {isRepaying && (
-                    <View style={styles.inlineRow}>
-                      <TextInput
-                        value={repayAmount}
-                        onChangeText={(t) => setRepayAmount(t.replace(/[^0-9.]/g, ''))}
-                        keyboardType="decimal-pad"
-                        placeholder="Partial repayment"
-                        placeholderTextColor={colors.textSubtle}
-                        style={[styles.input, styles.flex]}
-                        autoFocus
-                      />
-                      <TactilePressable
-                        onPress={() => handleRecordRepayment(entry.id)}
-                        style={styles.confirmBtn}>
-                        <Check size={16} color={colors.invertedText} strokeWidth={2.5} />
-                      </TactilePressable>
-                      <TactilePressable
-                        onPress={() => {
-                          toggleLendBorrowSettled(entry.id);
-                          setRepayingId(null);
-                        }}
-                        style={styles.settleAllBtn}>
-                        <Text style={styles.settleAllText}>Settle</Text>
-                      </TactilePressable>
+                    <View style={styles.repayWrap}>
+                      <View style={styles.inlineRow}>
+                        <TextInput
+                          value={repayAmount}
+                          onChangeText={(t) => {
+                            const clean = t.replace(/[^0-9.]/g, '');
+                            setRepayAmount(clean);
+                            if (repayError && clean.trim()) setRepayError(false);
+                          }}
+                          keyboardType="decimal-pad"
+                          placeholder="Partial repayment"
+                          placeholderTextColor={colors.textSubtle}
+                          style={[styles.input, styles.flex, repayError && styles.inputError]}
+                          autoFocus
+                        />
+                        <TactilePressable
+                          onPress={() => handleRecordRepayment(entry.id)}
+                          style={styles.confirmBtn}>
+                          <Check size={16} color={colors.invertedText} strokeWidth={2.5} />
+                        </TactilePressable>
+                        <TactilePressable
+                          onPress={() => {
+                            toggleLendBorrowSettled(entry.id);
+                            setRepayingId(null);
+                            setRepayError(false);
+                          }}
+                          style={styles.settleAllBtn}>
+                          <Text style={styles.settleAllText}>Settle</Text>
+                        </TactilePressable>
+                      </View>
+                      {repayError && (
+                        <Text style={styles.errorText}>Write something before submitting.</Text>
+                      )}
                     </View>
                   )}
                 </View>
@@ -648,10 +695,10 @@ export function MoreScreen() {
             onPress={() => setTrashOpen(true)}
             style={[styles.rowItem, styles.rowDivider]}>
             <View style={styles.rowLeft}>
-              <Trash2 size={18} color={colors.text} strokeWidth={2} />
-              <Text style={styles.rowTitle}>Trash Bin (30d)</Text>
+              <Trash2 size={18} color={colors.danger} strokeWidth={2.2} />
+              <Text style={[styles.rowTitle, { color: colors.danger }]}>Trash Bin (30d)</Text>
             </View>
-            <Text style={styles.rowSub}>{state.trash.length}</Text>
+            <Text style={[styles.rowSub, { color: colors.danger }]}>{state.trash.length}</Text>
           </TactilePressable>
         </View>
       </View>
@@ -1236,5 +1283,17 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.bold,
     fontSize: 14,
     color: colors.invertedText,
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
+  },
+  repayWrap: {
+    gap: spacing.xs,
+    paddingBottom: spacing.xs,
   },
 });

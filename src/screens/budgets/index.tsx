@@ -52,22 +52,27 @@ export function BudgetsScreen() {
   const [monthlyInput, setMonthlyInput] = useState(
     minorToInputString(state.monthlyBudgetMinor, state.currencyCode)
   );
+  const [monthlyError, setMonthlyError] = useState(false);
 
   const [editingCatId, setEditingCatId] = useState<CategoryId | null>(null);
   const [catInput, setCatInput] = useState('');
   const [catPeriod, setCatPeriod] = useState<BudgetPeriod>('monthly');
+  const [catEditError, setCatEditError] = useState(false);
 
   const [addingCatLimit, setAddingCatLimit] = useState(false);
   const [newLimitCatId, setNewLimitCatId] = useState<CategoryId>('groceries');
   const [newLimitAmount, setNewLimitAmount] = useState('');
   const [newLimitPeriod, setNewLimitPeriod] = useState<BudgetPeriod>('monthly');
+  const [newLimitError, setNewLimitError] = useState(false);
 
   const [addingGoal, setAddingGoal] = useState(false);
   const [goalTitle, setGoalTitle] = useState('');
   const [goalTarget, setGoalTarget] = useState('');
   const [goalDate, setGoalDate] = useState('');
+  const [goalError, setGoalError] = useState<{ title?: boolean; target?: boolean } | null>(null);
   const [contributingGoalId, setContributingGoalId] = useState<string | null>(null);
   const [goalContributeAmount, setGoalContributeAmount] = useState('');
+  const [goalContributeError, setGoalContributeError] = useState(false);
   const [milestoneBanner, setMilestoneBanner] = useState<string | null>(null);
 
   const spendByCatAndPeriod = useMemo(() => {
@@ -123,27 +128,38 @@ export function BudgetsScreen() {
 
   const handleSaveMonthly = () => {
     const minor = parseMajorToMinor(monthlyInput, state.currencyCode);
+    if (!monthlyInput.trim() || minor <= 0) {
+      setMonthlyError(true);
+      return;
+    }
     setMonthlyBudget(minor);
+    setMonthlyError(false);
     setEditingMonthly(false);
   };
 
   const handleSaveCategory = (categoryId: CategoryId) => {
     const minor = parseMajorToMinor(catInput, state.currencyCode);
-    if (minor > 0) {
-      const existing = state.categoryBudgets.find((b) => b.categoryId === categoryId);
-      setCategoryBudget({
-        categoryId,
-        limitMinor: minor,
-        period: catPeriod,
-        rolloverEnabled: existing?.rolloverEnabled ?? false,
-      });
+    if (!catInput.trim() || minor <= 0) {
+      setCatEditError(true);
+      return;
     }
+    const existing = state.categoryBudgets.find((b) => b.categoryId === categoryId);
+    setCategoryBudget({
+      categoryId,
+      limitMinor: minor,
+      period: catPeriod,
+      rolloverEnabled: existing?.rolloverEnabled ?? false,
+    });
+    setCatEditError(false);
     setEditingCatId(null);
   };
 
   const handleAddCategoryLimit = () => {
     const minor = parseMajorToMinor(newLimitAmount, state.currencyCode);
-    if (minor <= 0 || !newLimitCatId) return;
+    if (!newLimitAmount.trim() || minor <= 0 || !newLimitCatId) {
+      setNewLimitError(true);
+      return;
+    }
     setCategoryBudget({
       categoryId: newLimitCatId,
       limitMinor: minor,
@@ -151,12 +167,18 @@ export function BudgetsScreen() {
       rolloverEnabled: false,
     });
     setNewLimitAmount('');
+    setNewLimitError(false);
     setAddingCatLimit(false);
   };
 
   const handleCreateGoal = () => {
     const targetMinor = parseMajorToMinor(goalTarget, state.currencyCode);
-    if (!goalTitle.trim() || targetMinor <= 0) return;
+    const missingTitle = !goalTitle.trim();
+    const missingTarget = !goalTarget.trim() || targetMinor <= 0;
+    if (missingTitle || missingTarget) {
+      setGoalError({ title: missingTitle, target: missingTarget });
+      return;
+    }
     addSavingsGoal({
       title: goalTitle.trim(),
       targetMinor,
@@ -166,6 +188,7 @@ export function BudgetsScreen() {
     setGoalTitle('');
     setGoalTarget('');
     setGoalDate('');
+    setGoalError(null);
     setAddingGoal(false);
   };
 
@@ -243,19 +266,28 @@ export function BudgetsScreen() {
           </View>
 
           {editingMonthly ? (
-            <View style={styles.inlineEditRow}>
-              <TextInput
-                value={monthlyInput}
-                onChangeText={(t) => setMonthlyInput(t.replace(/[^0-9.]/g, ''))}
-                keyboardType="decimal-pad"
-                placeholder="30000"
-                placeholderTextColor={colors.textSubtle}
-                style={styles.inlineInput}
-                autoFocus
-              />
-              <TactilePressable onPress={handleSaveMonthly} style={styles.saveIconBtn}>
-                <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
-              </TactilePressable>
+            <View style={styles.editFieldWrap}>
+              <View style={styles.inlineEditRow}>
+                <TextInput
+                  value={monthlyInput}
+                  onChangeText={(t) => {
+                    const clean = t.replace(/[^0-9.]/g, '');
+                    setMonthlyInput(clean);
+                    if (monthlyError && clean.trim()) setMonthlyError(false);
+                  }}
+                  keyboardType="decimal-pad"
+                  placeholder="30000"
+                  placeholderTextColor={colors.textSubtle}
+                  style={[styles.inlineInput, monthlyError && styles.inputError]}
+                  autoFocus
+                />
+                <TactilePressable onPress={handleSaveMonthly} style={styles.saveIconBtn}>
+                  <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
+                </TactilePressable>
+              </View>
+              {monthlyError && (
+                <Text style={styles.errorText}>Write something before submitting.</Text>
+              )}
             </View>
           ) : (
             <View style={styles.monthlyStatsRow}>
@@ -413,11 +445,15 @@ export function BudgetsScreen() {
                   <View style={styles.inlineEditRow}>
                     <TextInput
                       value={newLimitAmount}
-                      onChangeText={(t) => setNewLimitAmount(t.replace(/[^0-9.]/g, ''))}
+                      onChangeText={(t) => {
+                        const clean = t.replace(/[^0-9.]/g, '');
+                        setNewLimitAmount(clean);
+                        if (newLimitError && clean.trim()) setNewLimitError(false);
+                      }}
                       keyboardType="decimal-pad"
                       placeholder="Limit amount"
                       placeholderTextColor={colors.textSubtle}
-                      style={styles.inlineInput}
+                      style={[styles.inlineInput, newLimitError && styles.inputError]}
                     />
                     <TactilePressable
                       onPress={handleAddCategoryLimit}
@@ -425,6 +461,9 @@ export function BudgetsScreen() {
                       <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
                     </TactilePressable>
                   </View>
+                  {newLimitError && (
+                    <Text style={styles.errorText}>Write something before submitting.</Text>
+                  )}
                 </>
               )}
             </View>
@@ -545,9 +584,13 @@ export function BudgetsScreen() {
                     <View style={styles.inlineEditRow}>
                       <TextInput
                         value={catInput}
-                        onChangeText={(t) => setCatInput(t.replace(/[^0-9.]/g, ''))}
+                        onChangeText={(t) => {
+                          const clean = t.replace(/[^0-9.]/g, '');
+                          setCatInput(clean);
+                          if (catEditError && clean.trim()) setCatEditError(false);
+                        }}
                         keyboardType="decimal-pad"
-                        style={styles.inlineInput}
+                        style={[styles.inlineInput, catEditError && styles.inputError]}
                         autoFocus
                       />
                       <TactilePressable
@@ -556,6 +599,9 @@ export function BudgetsScreen() {
                         <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
                       </TactilePressable>
                     </View>
+                    {catEditError && (
+                      <Text style={styles.errorText}>Write something before submitting.</Text>
+                    )}
                   </View>
                 ) : (
                   <View style={styles.track}>
@@ -591,10 +637,15 @@ export function BudgetsScreen() {
             <View style={styles.card}>
               <TextInput
                 value={goalTitle}
-                onChangeText={setGoalTitle}
+                onChangeText={(t) => {
+                  setGoalTitle(t);
+                  if (goalError?.title && t.trim()) {
+                    setGoalError((prev) => (prev ? { ...prev, title: false } : null));
+                  }
+                }}
                 placeholder="Goal name (e.g. New Headphones)"
                 placeholderTextColor={colors.textSubtle}
-                style={styles.goalInput}
+                style={[styles.goalInput, goalError?.title && styles.inputError]}
               />
               <TextInput
                 value={goalDate}
@@ -606,16 +657,25 @@ export function BudgetsScreen() {
               <View style={styles.inlineEditRow}>
                 <TextInput
                   value={goalTarget}
-                  onChangeText={(t) => setGoalTarget(t.replace(/[^0-9.]/g, ''))}
+                  onChangeText={(t) => {
+                    const clean = t.replace(/[^0-9.]/g, '');
+                    setGoalTarget(clean);
+                    if (goalError?.target && clean.trim()) {
+                      setGoalError((prev) => (prev ? { ...prev, target: false } : null));
+                    }
+                  }}
                   keyboardType="decimal-pad"
                   placeholder="Target amount"
                   placeholderTextColor={colors.textSubtle}
-                  style={styles.inlineInput}
+                  style={[styles.inlineInput, goalError?.target && styles.inputError]}
                 />
                 <TactilePressable onPress={handleCreateGoal} style={styles.saveIconBtn}>
                   <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
                 </TactilePressable>
               </View>
+              {(goalError?.title || goalError?.target) && (
+                <Text style={styles.errorText}>Write something before submitting.</Text>
+              )}
             </View>
           )}
 
@@ -659,47 +719,60 @@ export function BudgetsScreen() {
                 </View>
 
                 {isContributing && (
-                  <View style={styles.inlineEditRow}>
-                    <TextInput
-                      value={goalContributeAmount}
-                      onChangeText={(t) =>
-                        setGoalContributeAmount(t.replace(/[^0-9.]/g, ''))
-                      }
-                      keyboardType="decimal-pad"
-                      placeholder="Enter amount to add"
-                      placeholderTextColor={colors.textSubtle}
-                      style={styles.inlineInput}
-                      autoFocus
-                    />
-                    <TactilePressable
-                      onPress={() => {
-                        const addMinor = parseMajorToMinor(
-                          goalContributeAmount,
-                          state.currencyCode
-                        );
-                        if (addMinor <= 0) return;
-                        const nextSaved = goal.savedMinor + addMinor;
-                        if (
-                          process.env.EXPO_OS === 'ios' ||
-                          process.env.EXPO_OS === 'android'
-                        ) {
-                          Haptics.notificationAsync(
-                            Haptics.NotificationFeedbackType.Success
-                          ).catch(() => {});
-                        }
-                        contributeSavingsGoal(goal.id, addMinor);
-                        if (
-                          goal.savedMinor < goal.targetMinor &&
-                          nextSaved >= goal.targetMinor
-                        ) {
-                          showMilestone(`Goal unlocked: ${goal.title}!`);
-                        }
-                        setContributingGoalId(null);
-                        setGoalContributeAmount('');
-                      }}
-                      style={styles.saveIconBtn}>
-                      <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
-                    </TactilePressable>
+                  <View style={styles.editFieldWrap}>
+                    <View style={styles.inlineEditRow}>
+                      <TextInput
+                        value={goalContributeAmount}
+                        onChangeText={(t) => {
+                          const clean = t.replace(/[^0-9.]/g, '');
+                          setGoalContributeAmount(clean);
+                          if (goalContributeError && clean.trim()) {
+                            setGoalContributeError(false);
+                          }
+                        }}
+                        keyboardType="decimal-pad"
+                        placeholder="Enter amount to add"
+                        placeholderTextColor={colors.textSubtle}
+                        style={[styles.inlineInput, goalContributeError && styles.inputError]}
+                        autoFocus
+                      />
+                      <TactilePressable
+                        onPress={() => {
+                          const addMinor = parseMajorToMinor(
+                            goalContributeAmount,
+                            state.currencyCode
+                          );
+                          if (!goalContributeAmount.trim() || addMinor <= 0) {
+                            setGoalContributeError(true);
+                            return;
+                          }
+                          const nextSaved = goal.savedMinor + addMinor;
+                          if (
+                            process.env.EXPO_OS === 'ios' ||
+                            process.env.EXPO_OS === 'android'
+                          ) {
+                            Haptics.notificationAsync(
+                              Haptics.NotificationFeedbackType.Success
+                            ).catch(() => {});
+                          }
+                          contributeSavingsGoal(goal.id, addMinor);
+                          if (
+                            goal.savedMinor < goal.targetMinor &&
+                            nextSaved >= goal.targetMinor
+                          ) {
+                            showMilestone(`Goal unlocked: ${goal.title}!`);
+                          }
+                          setGoalContributeError(false);
+                          setContributingGoalId(null);
+                          setGoalContributeAmount('');
+                        }}
+                        style={styles.saveIconBtn}>
+                        <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
+                      </TactilePressable>
+                    </View>
+                    {goalContributeError && (
+                      <Text style={styles.errorText}>Write something before submitting.</Text>
+                    )}
                   </View>
                 )}
 
@@ -1055,5 +1128,16 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.bold,
     fontSize: 12,
     color: colors.invertedText,
+  },
+  editFieldWrap: {
+    gap: spacing.xs,
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
   },
 });

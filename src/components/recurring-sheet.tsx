@@ -37,10 +37,16 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
   const [cadence, setCadence] = useState<RecurringCadence>('monthly');
   const [dueDate, setDueDate] = useState(toLocalDateKey());
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [formError, setFormError] = useState<{ title?: boolean; amount?: boolean } | null>(null);
 
   const handleAdd = () => {
     const amountMinor = parseMajorToMinor(amountStr, state.currencyCode);
-    if (!title.trim() || amountMinor <= 0) return;
+    const missingTitle = !title.trim();
+    const missingAmount = !amountStr.trim() || amountMinor <= 0;
+    if (missingTitle || missingAmount) {
+      setFormError({ title: missingTitle, amount: missingAmount });
+      return;
+    }
     addRecurringRule({
       title: title.trim(),
       type,
@@ -53,6 +59,7 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
     });
     setTitle('');
     setAmountStr('');
+    setFormError(null);
     setAdding(false);
   };
 
@@ -109,10 +116,15 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
 
             <TextInput
               value={title}
-              onChangeText={setTitle}
+              onChangeText={(t) => {
+                setTitle(t);
+                if (formError?.title && t.trim()) {
+                  setFormError((prev) => (prev ? { ...prev, title: false } : null));
+                }
+              }}
               placeholder="Title (e.g. Room Rent, Netflix, Card Bill)"
               placeholderTextColor={colors.textSubtle}
-              style={styles.input}
+              style={[styles.input, formError?.title && styles.inputError]}
             />
 
             <View style={styles.chipRow}>
@@ -132,11 +144,17 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
             <View style={styles.inlineRow}>
               <TextInput
                 value={amountStr}
-                onChangeText={(t) => setAmountStr(t.replace(/[^0-9.]/g, ''))}
+                onChangeText={(t) => {
+                  const clean = t.replace(/[^0-9.]/g, '');
+                  setAmountStr(clean);
+                  if (formError?.amount && clean.trim()) {
+                    setFormError((prev) => (prev ? { ...prev, amount: false } : null));
+                  }
+                }}
                 keyboardType="decimal-pad"
                 placeholder="Amount"
                 placeholderTextColor={colors.textSubtle}
-                style={[styles.input, styles.flex]}
+                style={[styles.input, styles.flex, formError?.amount && styles.inputError]}
               />
               <TactilePressable
                 onPress={() => setDatePickerOpen(true)}
@@ -148,6 +166,9 @@ export function RecurringSheet({ visible, onClose }: RecurringSheetProps) {
                 <Check size={18} color={colors.invertedText} strokeWidth={2.5} />
               </TactilePressable>
             </View>
+            {(formError?.title || formError?.amount) && (
+              <Text style={styles.errorText}>Write something before submitting.</Text>
+            )}
           </View>
         )}
 
@@ -406,5 +427,13 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     height: 34,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
   },
 });

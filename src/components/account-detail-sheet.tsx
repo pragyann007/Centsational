@@ -35,10 +35,15 @@ function AccountDetailForm({ wallet, onClose }: { wallet: Wallet; onClose: () =>
     wallet.statementDay ? String(wallet.statementDay) : ''
   );
   const [dueDay, setDueDay] = useState(wallet.dueDay ? String(wallet.dueDay) : '');
+  const [nameError, setNameError] = useState(false);
 
   const isLiability = wallet.type === 'card' || wallet.type === 'loan';
 
   const handleSave = () => {
+    if (!name.trim()) {
+      setNameError(true);
+      return;
+    }
     const nextBalance = parseMajorToMinor(balanceStr || '0', state.currencyCode);
     const nextLimit = limitStr ? parseMajorToMinor(limitStr, state.currencyCode) : undefined;
     const stmt = parseInt(statementDay, 10);
@@ -98,10 +103,16 @@ function AccountDetailForm({ wallet, onClose }: { wallet: Wallet; onClose: () =>
           <Text style={styles.label}>Account Name</Text>
           <TextInput
             value={name}
-            onChangeText={setName}
-            style={styles.input}
+            onChangeText={(t) => {
+              setName(t);
+              if (nameError && t.trim()) setNameError(false);
+            }}
+            style={[styles.input, nameError && styles.inputError]}
             placeholderTextColor={colors.textSubtle}
           />
+          {nameError && (
+            <Text style={styles.errorText}>Write something before submitting.</Text>
+          )}
         </View>
 
         <View style={styles.field}>
@@ -283,5 +294,13 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.bold,
     fontSize: 16,
     color: colors.invertedText,
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
   },
 });

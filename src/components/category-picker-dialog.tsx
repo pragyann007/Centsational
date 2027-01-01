@@ -52,6 +52,7 @@ export function CategoryPickerDialog({
   const [creating, setCreating] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customEmoji, setCustomEmoji] = useState<string>('✨');
+  const [nameError, setNameError] = useState(false);
 
   const sections = useMemo<CatalogSection[]>(() => {
     const q = query.trim().toLowerCase();
@@ -81,7 +82,10 @@ export function CategoryPickerDialog({
 
   const handleCreateCustom = () => {
     const clean = customName.trim();
-    if (!clean) return;
+    if (!clean) {
+      setNameError(true);
+      return;
+    }
     addCategory({
       label: clean,
       type: mode,
@@ -91,6 +95,7 @@ export function CategoryPickerDialog({
       color: mode === 'income' ? INCOME_CATEGORY_COLOR : EXPENSE_CATEGORY_COLOR,
     });
     setCustomName('');
+    setNameError(false);
     setCreating(false);
   };
 
@@ -167,12 +172,18 @@ export function CategoryPickerDialog({
           <View style={styles.creatorCard}>
             <TextInput
               value={customName}
-              onChangeText={setCustomName}
+              onChangeText={(t) => {
+                setCustomName(t);
+                if (nameError && t.trim()) setNameError(false);
+              }}
               placeholder={`New ${mode} category name...`}
               placeholderTextColor={colors.textSubtle}
-              style={styles.creatorInput}
+              style={[styles.creatorInput, nameError && styles.inputError]}
               autoFocus
             />
+            {nameError && (
+              <Text style={styles.errorText}>Write something before submitting.</Text>
+            )}
             <View style={styles.creatorBottom}>
               <View style={styles.emojiRow}>
                 {CATEGORY_EMOJIS.slice(0, 7).map((em) => (
@@ -468,5 +479,13 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
     fontFamily: fontFamily.medium,
     fontSize: 14,
     color: colors.textMuted,
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
   },
 });

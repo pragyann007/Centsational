@@ -49,6 +49,8 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
   const [mergeSource, setMergeSource] = useState<CategoryId | null>(null);
   const [quickTapTarget, setQuickTapTarget] = useState<CategoryMeta | null>(null);
   const [quickTapAmount, setQuickTapAmount] = useState('100');
+  const [quickTapError, setQuickTapError] = useState(false);
+  const [newNameError, setNewNameError] = useState(false);
 
   const newColor =
     newType === 'income' ? INCOME_CATEGORY_COLOR : EXPENSE_CATEGORY_COLOR;
@@ -70,7 +72,10 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
   };
 
   const handleCreate = () => {
-    if (!newName.trim()) return;
+    if (!newName.trim()) {
+      setNewNameError(true);
+      return;
+    }
     addCategory({
       label: newName.trim(),
       type: newType,
@@ -81,6 +86,7 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
       parentId,
     });
     setNewName('');
+    setNewNameError(false);
     setCustomEmojiInput('');
     setParentId(undefined);
   };
@@ -98,14 +104,18 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
 
   const handleSaveQuickTap = () => {
     if (!quickTapTarget) return;
-    const minor = parseMajorToMinor(quickTapAmount || '100', state.currencyCode);
-    if (minor <= 0) return;
+    const minor = parseMajorToMinor(quickTapAmount, state.currencyCode);
+    if (!quickTapAmount.trim() || minor <= 0) {
+      setQuickTapError(true);
+      return;
+    }
     addFavorite({
       label: quickTapTarget.label,
       categoryId: quickTapTarget.id,
       amountMinor: minor,
       type: quickTapTarget.type === 'income' ? 'income' : 'expense',
     });
+    setQuickTapError(false);
     setQuickTapTarget(null);
   };
 
@@ -203,22 +213,32 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
               <View style={styles.inlineRow}>
                 <TextInput
                   value={quickTapAmount}
-                  onChangeText={(t) => setQuickTapAmount(t.replace(/[^0-9.]/g, ''))}
+                  onChangeText={(t) => {
+                    const clean = t.replace(/[^0-9.]/g, '');
+                    setQuickTapAmount(clean);
+                    if (quickTapError && clean.trim()) setQuickTapError(false);
+                  }}
                   keyboardType="decimal-pad"
                   placeholder="100"
                   placeholderTextColor={colors.textSubtle}
-                  style={[styles.input, styles.flex]}
+                  style={[styles.input, styles.flex, quickTapError && styles.inputError]}
                   autoFocus
                 />
                 <TactilePressable onPress={handleSaveQuickTap} style={styles.saveQuickBtn}>
                   <Text style={styles.saveQuickText}>Pin</Text>
                 </TactilePressable>
                 <TactilePressable
-                  onPress={() => setQuickTapTarget(null)}
+                  onPress={() => {
+                    setQuickTapTarget(null);
+                    setQuickTapError(false);
+                  }}
                   style={styles.cancelQuickBtn}>
                   <X size={16} color={colors.textMuted} />
                 </TactilePressable>
               </View>
+              {quickTapError && (
+                <Text style={styles.errorText}>Write something before submitting.</Text>
+              )}
             </View>
           )}
         </View>
@@ -245,11 +265,17 @@ export function CategoriesScreen({ embedded = false, onClose }: CategoriesScreen
 
           <TextInput
             value={newName}
-            onChangeText={setNewName}
+            onChangeText={(t) => {
+              setNewName(t);
+              if (newNameError && t.trim()) setNewNameError(false);
+            }}
             placeholder="Name (e.g. Matcha, Gym)"
             placeholderTextColor={colors.textSubtle}
-            style={styles.input}
+            style={[styles.input, newNameError && styles.inputError]}
           />
+          {newNameError && (
+            <Text style={styles.errorText}>Write something before submitting.</Text>
+          )}
 
           <View style={styles.emojiInputRow}>
             <View style={styles.emojiPreviewBox}>
@@ -848,5 +874,13 @@ const createStyles = (colors: AppColors, typography: AppTypography) =>
       backgroundColor: colors.positiveBg,
       borderWidth: 1,
       borderColor: colors.positive,
+    },
+    inputError: {
+      borderColor: colors.danger,
+    },
+    errorText: {
+      fontFamily: fontFamily.medium,
+      fontSize: 12,
+      color: colors.danger,
     },
   });

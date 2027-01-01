@@ -116,6 +116,8 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   const [openPanel, setOpenPanel] = useState<DisclosurePanel>(null);
   const [categoryPickerOpen, setCategoryPickerOpen] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
+  const [amountError, setAmountError] = useState(false);
+  const [tagError, setTagError] = useState(false);
   const savingRef = useRef(false);
 
   const openQuickAdd = useCallback(
@@ -126,6 +128,8 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 
       setOpenPanel(null);
       setTagDraft('');
+      setAmountError(false);
+      setTagError(false);
 
       if (preset?.editingTransaction) {
         const tx = preset.editingTransaction;
@@ -264,11 +268,15 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
 
   const handleAddTag = () => {
     const clean = tagDraft.trim().replace(/^#+/, '').toLowerCase();
-    if (!clean) return;
+    if (!clean) {
+      setTagError(true);
+      return;
+    }
     if (!tags.includes(clean)) {
       setTags((prev) => [...prev, clean]);
     }
     setTagDraft('');
+    setTagError(false);
   };
 
   const handleAddSplitRow = () => {
@@ -285,7 +293,13 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
   };
 
   const handleSave = () => {
-    if (!canSave || savingRef.current) return;
+    if (!canSave) {
+      if (!evalResult.isValid || evalResult.totalMinor <= 0) {
+        setAmountError(true);
+      }
+      return;
+    }
+    if (savingRef.current) return;
     savingRef.current = true;
     const sourceWalletId = walletId || state.wallets[0]?.id || 'wal-cash';
 
@@ -472,7 +486,7 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
           </View>
 
           {/* Amount + Calculator Display */}
-          <View style={styles.displayBox}>
+          <View style={[styles.displayBox, amountError && styles.displayBoxError]}>
             <Text style={styles.expressionText} numberOfLines={1} adjustsFontSizeToFit>
               {expression ? `${currencyMeta.symbol} ${expression}` : `${currencyMeta.symbol} 0`}
             </Text>
@@ -482,6 +496,9 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
               </Text>
             )}
           </View>
+          {amountError && (
+            <Text style={styles.errorText}>Write something before submitting.</Text>
+          )}
 
           {/* Primary Surface: Category or Transfer Accounts */}
           {txType === 'transfer' ? (
@@ -804,10 +821,13 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
               <View style={styles.tagInputRow}>
                 <TextInput
                   value={tagDraft}
-                  onChangeText={setTagDraft}
+                  onChangeText={(t) => {
+                    setTagDraft(t);
+                    if (tagError && t.trim()) setTagError(false);
+                  }}
                   placeholder="Add #tag (e.g. work, trip)"
                   placeholderTextColor={colors.textSubtle}
-                  style={[styles.noteInput, styles.flex]}
+                  style={[styles.noteInput, styles.flex, tagError && styles.inputError]}
                   onSubmitEditing={handleAddTag}
                   returnKeyType="done"
                 />
@@ -815,6 +835,9 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
                   <Plus size={16} color={colors.invertedText} />
                 </TactilePressable>
               </View>
+              {tagError && (
+                <Text style={styles.errorText}>Write something before submitting.</Text>
+              )}
               {tags.length > 0 && (
                 <View style={styles.tagPillsRow}>
                   {tags.map((t) => (
@@ -958,7 +981,10 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
           <View style={styles.numpadSection}>
             <Numpad
               value={expression}
-              onChange={setExpression}
+              onChange={(next) => {
+                setExpression(next);
+                if (amountError && next.trim()) setAmountError(false);
+              }}
               showOperators
               compact={openPanel !== null}
             />
@@ -967,7 +993,6 @@ export function QuickAddProvider({ children }: { children: React.ReactNode }) {
           {/* Save CTA */}
           <TactilePressable
             onPress={handleSave}
-            disabled={!canSave}
             haptic="medium"
             style={[styles.saveCta, !canSave && styles.saveCtaDisabled]}>
             <Text style={styles.saveCtaText}>
@@ -1380,5 +1405,16 @@ const createStyles = (colors: AppColors) =>
     fontFamily: fontFamily.bold,
     fontSize: 16,
     color: colors.invertedText,
+  },
+  displayBoxError: {
+    borderColor: colors.danger,
+  },
+  inputError: {
+    borderColor: colors.danger,
+  },
+  errorText: {
+    fontFamily: fontFamily.medium,
+    fontSize: 12,
+    color: colors.danger,
   },
 });
